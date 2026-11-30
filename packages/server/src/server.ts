@@ -98,6 +98,9 @@ export class UseAIServer {
   private defaultAgentId: string; // ID of the default agent
   private agents: Record<string, Agent>; // Registry of all agents
   private clients: Map<string, ClientSession> = new Map();
+  // Every in-flight run of a session with its runId, so a disconnect can stop them all and abort_run can stop one.
+  // Keyed by controller, not runId: runIds come from the client and may repeat.
+  private inFlightRuns = new WeakMap<ClientSession, Map<AbortController, string>>();
   // Sent to every client on connect; constant after construction.
   private agentsPayload: { agents: Array<{ id: string; name: string; annotation?: string }>; defaultAgent: string };
   private config: Required<Omit<UseAIServerConfig, 'defaultAgent' | 'agents' | 'plugins' | 'tools' | 'mcpEndpoints' | 'maxHttpBufferSize' | 'cors' | 'idleTimeout' | 'runtime' | 'spanProcessors' | 'resolveAttachments' | 'transport' | 'allowedOrigins'>> & {
@@ -389,8 +392,10 @@ export class UseAIServer {
    * Rate limiting persists by IP address across connections, so it is not reset here.
    */
   private destroySession(session: ClientSession) {
-    // Abort any pending tool calls/approvals for this session
-    abortRun(session.abortController, new RunAbortedByClientDisconnect());
+    // Abort every in-flight run of this session, so their pending tool calls/approvals are released
+    for (const controller of this.inFlightRuns.get(session)?.keys() ?? []) {
+      abortRun(controller, new RunAbortedByClientDisconnect());
+    }
 
     for (const plugin of this.plugins) {
       plugin.onClientDisconnect?.(session);
@@ -460,6 +465,21 @@ export class UseAIServer {
   }
 
   private async handleRunAgent(session: ClientSession, message: RunAgentMessage) {
+    const abortController = new AbortController();
+    let runs = this.inFlightRuns.get(session);
+    if (!runs) {
+      runs = new Map();
+      this.inFlightRuns.set(session, runs);
+    }
+    runs.set(abortController, message.data.runId);
+    try {
+      await this.runAgent(session, message, abortController);
+    } finally {
+      runs.delete(abortController);
+    }
+  }
+
+  private async runAgent(session: ClientSession, message: RunAgentMessage, abortController: AbortController) {
     const { threadId, runId, messages, tools, state, context, forwardedProps: rawForwardedProps } = message.data;
 
     // Extract use-ai extensions from forwardedProps (AG-UI extension point)
@@ -522,16 +542,12 @@ export class UseAIServer {
     session.threadId = threadId;
     session.currentRunId = runId;
 
-    // Create AbortController for this run (used to cancel pending tool calls/approvals on disconnect)
-    // Kept locally too: another run_agent on this session may replace it while a hook awaits.
-    const runAbortController = new AbortController();
-    session.abortController = runAbortController;
-
     // beforeRunAuthorized hooks run before any external call, so a rejected run cannot
     // trigger MCP tools/list or attachment resolution.
     const beforeRunAuthorizedInput: BeforeRunAuthorizedInput = {
       session,
       runId,
+      abortSignal: abortController.signal,
       originalInput: message.data,
       mcpHeaders: forwardedProps?.mcpHeaders,
     };
@@ -550,7 +566,7 @@ export class UseAIServer {
       }
     }
     // A disconnect or abort_run may arrive while a hook awaits (e.g. an identity provider call).
-    if (runAbortController.signal.aborted) {
+    if (abortController.signal.aborted) {
       logger.info('Run cancelled before start', { clientId: session.clientId, runId });
       // The client resets its run state on RUN_ERROR(ABORTED) after sending abort_run, and takes
       // the turn's start position from RUN_STARTED. The agent has not run yet, so send it here.
@@ -916,6 +932,7 @@ export class UseAIServer {
       llmCallLimit: this.llmCallRateLimiter.isEnabled()
         ? { consume: () => this.llmCallRateLimiter.checkLimit(session.ipAddress) }
         : undefined,
+      abortSignal: abortController.signal,
     };
 
     // Run beforeRunAgent hooks from all plugins
@@ -1021,12 +1038,12 @@ export class UseAIServer {
 
   private handleAbortRun(session: ClientSession, message: AbortRunMessage) {
     const { runId } = message.data;
-    // Abort pending tool calls/approvals via AbortController (rejects their promises)
-    abortRun(session.abortController, new RunAbortedByUser());
-    // Clear pending tool calls and approvals for this run
-    session.pendingToolCalls.clear();
-    session.pendingToolApprovals.clear();
-    session.currentRunId = undefined;
+    // Rejects the aborted run's pending tool calls/approvals, whose abort listeners remove
+    // their own entries. Clearing the maps here would strand other runs on the session.
+    for (const [controller, inFlightRunId] of this.inFlightRuns.get(session) ?? []) {
+      if (inFlightRunId === runId) abortRun(controller, new RunAbortedByUser());
+    }
+    if (session.currentRunId === runId) session.currentRunId = undefined;
 
     logger.info('Run aborted', { clientId: session.clientId, runId });
   }

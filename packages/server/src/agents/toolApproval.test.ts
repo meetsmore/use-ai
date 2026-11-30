@@ -31,11 +31,10 @@ function createTestSession(overrides: Partial<ClientSession> = {}): ClientSessio
 
 describe('waitForApproval', () => {
   test('resolves when client approves', async () => {
-    const session = createTestSession({
-      abortController: new AbortController(),
-    });
+    const abortController = new AbortController();
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: abortController.signal });
 
     // Simulate client approval
     const resolver = session.pendingToolApprovals.get('tool-1');
@@ -47,11 +46,10 @@ describe('waitForApproval', () => {
   });
 
   test('resolves when client rejects with reason', async () => {
-    const session = createTestSession({
-      abortController: new AbortController(),
-    });
+    const abortController = new AbortController();
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: abortController.signal });
 
     const resolver = session.pendingToolApprovals.get('tool-1');
     resolver!({ approved: false, reason: 'Too dangerous' });
@@ -62,9 +60,9 @@ describe('waitForApproval', () => {
 
   test('rejects when abort signal fires during pending approval', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: abortController.signal });
 
     // Verify approval is pending
     expect(session.pendingToolApprovals.has('tool-1')).toBe(true);
@@ -83,10 +81,10 @@ describe('waitForApproval', () => {
     const abortController = new AbortController();
     abortController.abort(); // Pre-abort
 
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
 
     await expect(
-      waitForApproval(session, 'tool-1')
+      waitForApproval(session, 'tool-1', { signal: abortController.signal })
     ).rejects.toThrow('Run aborted');
 
     // Should not have registered a pending approval
@@ -95,9 +93,9 @@ describe('waitForApproval', () => {
 
   test('surfaces the abort cause in the rejection message (user stop)', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: abortController.signal });
     expect(session.pendingToolApprovals.has('tool-1')).toBe(true);
 
     abortRun(abortController, new RunAbortedByUser());
@@ -109,18 +107,18 @@ describe('waitForApproval', () => {
     const abortController = new AbortController();
     abortRun(abortController, new RunAbortedByClientDisconnect()); // Pre-abort with cause
 
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
 
     await expect(
-      waitForApproval(session, 'tool-1')
+      waitForApproval(session, 'tool-1', { signal: abortController.signal })
     ).rejects.toThrow('Run aborted by client disconnect');
   });
 
   test('abort listener does not interfere with normal resolution', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: abortController.signal });
 
     // Resolve normally
     const resolver = session.pendingToolApprovals.get('tool-1');
@@ -133,10 +131,10 @@ describe('waitForApproval', () => {
     abortController.abort();
   });
 
-  test('works without abortController (backward compatibility)', async () => {
-    const session = createTestSession(); // No abortController
+  test('works without an abort signal', async () => {
+    const session = createTestSession();
 
-    const approvalPromise = waitForApproval(session, 'tool-1');
+    const approvalPromise = waitForApproval(session, 'tool-1', { signal: undefined });
 
     const resolver = session.pendingToolApprovals.get('tool-1');
     resolver!({ approved: true });
@@ -182,7 +180,7 @@ describe('createApprovalWrapper with modifiedArgs', () => {
   };
 
   function setup(toolDef: ToolDefinition) {
-    const session = createTestSession({ abortController: new AbortController() });
+    const session = createTestSession();
     const events: EventEmitter = { emit: () => {} };
     const calls: ToolArguments[] = [];
     const execute = createApprovalWrapper(toolDef, session, events, async (args) => {
@@ -257,7 +255,7 @@ describe('createApprovalWrapper with modifiedArgs', () => {
 
 describe('createApprovalWrapper modifiedArgs validation by tool kind', () => {
   function run(toolDef: ToolDefinition, modifiedArgs: Record<string, unknown>) {
-    const session = createTestSession({ abortController: new AbortController() });
+    const session = createTestSession();
     const events: EventEmitter = { emit: () => {} };
     const calls: ToolArguments[] = [];
     const captureArgs = async (args: ToolArguments) => {
@@ -387,7 +385,7 @@ describe('createApprovalWrapper modifiedArgs validation by tool kind', () => {
 
 describe('approval requests that accept edited arguments', () => {
   test('createApprovalWrapper marks its approval request as accepting modifiedArgs', async () => {
-    const session = createTestSession({ abortController: new AbortController() });
+    const session = createTestSession();
     const emitted: Record<string, unknown>[] = [];
     const tool: ToolDefinition = {
       name: 'x', description: 'x', parameters: { type: 'object', properties: {} }, annotations: { destructiveHint: true },
@@ -399,8 +397,8 @@ describe('approval requests that accept edited arguments', () => {
   });
 
   test('waitForApproval denies an approval carrying modifiedArgs unless the request accepts them', async () => {
-    const session = createTestSession({ abortController: new AbortController() });
-    const promise = waitForApproval(session, 'tc-1');
+    const session = createTestSession();
+    const promise = waitForApproval(session, 'tc-1', { signal: undefined });
     session.pendingToolApprovals.get('tc-1')!({ approved: true, modifiedArgs: { title: 'Edited' } });
     const result = await promise;
     expect(result.approved).toBe(false);
@@ -408,8 +406,8 @@ describe('approval requests that accept edited arguments', () => {
   });
 
   test('waitForApproval passes modifiedArgs through when the request accepts them', async () => {
-    const session = createTestSession({ abortController: new AbortController() });
-    const promise = waitForApproval(session, 'tc-1', { acceptsModifiedArgs: true });
+    const session = createTestSession();
+    const promise = waitForApproval(session, 'tc-1', { signal: undefined, acceptsModifiedArgs: true });
     session.pendingToolApprovals.get('tc-1')!({ approved: true, modifiedArgs: { title: 'Edited' } });
     expect(await promise).toEqual({ approved: true, modifiedArgs: { title: 'Edited' } });
   });

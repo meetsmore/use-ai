@@ -20,7 +20,6 @@ function createTestSession(overrides: Partial<ClientSession> = {}): ClientSessio
     state: null,
     pendingToolCalls: new Map(),
     pendingToolApprovals: new Map(),
-    abortController: new AbortController(),
     ...overrides,
   };
 }
@@ -131,7 +130,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     expect(events.emittedEvents).toHaveLength(1);
@@ -155,7 +154,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: true });
@@ -182,7 +181,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       noColumnsConfirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: true });
@@ -198,7 +197,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: false, reason: 'Too expensive' });
@@ -218,7 +217,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: false });
@@ -239,7 +238,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events
+      originalArgs, session, events, undefined, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: true });
@@ -265,7 +264,7 @@ describe('handleMcpConfirmation', () => {
 
     const promise = handleMcpConfirmation(
       confirmation, 'tool-call-1', remoteTool(provider),
-      originalArgs, session, events, mcpHeaders
+      originalArgs, session, events, mcpHeaders, undefined
     );
 
     session.pendingToolApprovals.get('tool-call-1')!({ approved: true });
