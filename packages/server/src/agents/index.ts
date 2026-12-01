@@ -21,4 +21,5 @@ export {
   type ToolArguments,
   type ToolResult,
   type ToolExecutor,
+  type ToolExecuteOptions,
 } from './toolApproval';

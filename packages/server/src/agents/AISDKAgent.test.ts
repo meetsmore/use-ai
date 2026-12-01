@@ -102,6 +102,7 @@ function createTestInput(overrides: Partial<AgentInput> = {}): AgentInput {
       ipAddress: '127.0.0.1',
     },
     runId,
+    abortSignal: new AbortController().signal,
     messages: [
       { role: 'user', content: 'Hello' },
     ],

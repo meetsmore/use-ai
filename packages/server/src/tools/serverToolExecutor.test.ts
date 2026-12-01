@@ -56,8 +56,9 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession({ state: { page: 'home' } });
+    const abortSignal = new AbortController().signal;
     const executor = createServerToolExecutor(tool, session, createMockEvents());
-    const result = await executor({ city: 'Tokyo' }, { toolCallId: 'tc-1' });
+    const result = await executor({ city: 'Tokyo' }, { toolCallId: 'tc-1', abortSignal });
 
     expect(result).toEqual({ result: 'ok' });
     expect(capturedArgs).toEqual({ city: 'Tokyo' });
@@ -65,6 +66,7 @@ describe('createServerToolExecutor', () => {
     expect((capturedContext as ServerToolContext).state).toEqual({ page: 'home' });
     expect((capturedContext as ServerToolContext).runId).toBe('run-1');
     expect((capturedContext as ServerToolContext).toolCallId).toBe('tc-1');
+    expect((capturedContext as ServerToolContext).abortSignal).toBe(abortSignal);
   });
 
   test('propagates errors from execute function', async () => {

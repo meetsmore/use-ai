@@ -515,6 +515,7 @@ describe('Plugin Architecture', () => {
       });
       let agentRuns = 0;
       let resolveCalls = 0;
+      let hookSignal: AbortSignal | undefined;
 
       class SlowAuthPlugin implements UseAIServerPlugin {
         getName(): string {
@@ -522,6 +523,7 @@ describe('Plugin Architecture', () => {
         }
         registerHandlers(): void {}
         async beforeRunAuthorized(input: BeforeRunAuthorizedInput): Promise<void> {
+          hookSignal = input.abortSignal;
           hookEntered(input.runId);
           await hookReleased;
         }
@@ -552,6 +554,7 @@ describe('Plugin Architecture', () => {
         releaseHook,
         agentRuns: () => agentRuns,
         resolveCalls: () => resolveCalls,
+        hookSignal: () => hookSignal,
       };
     }
 
@@ -564,6 +567,8 @@ describe('Plugin Architecture', () => {
       socket.disconnect();
       // Let the server observe the disconnect before the hook returns.
       await new Promise((resolve) => setTimeout(resolve, 50));
+      // The hook can stop its own work (e.g. an identity provider call) on this signal.
+      expect(setup.hookSignal()?.aborted).toBe(true);
       setup.releaseHook();
       await new Promise((resolve) => setTimeout(resolve, 100));
 
@@ -606,7 +611,7 @@ describe('Plugin Architecture', () => {
       const firstRunId = await setup.hookStarted;
       socket.emit('message', { type: 'abort_run', data: { runId: firstRunId } });
       await new Promise((resolve) => setTimeout(resolve, 50));
-      // The second run replaces session.abortController while the first hook still awaits.
+      // The second run starts while the first hook still awaits.
       const finishedPromise = collectEventsUntil(socket, EventType.RUN_FINISHED);
       sendRunAgent(socket, { prompt: 'Second' });
       await new Promise((resolve) => setTimeout(resolve, 50));

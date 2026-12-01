@@ -28,13 +28,15 @@ export interface BeforeRunAgentResult {
  */
 export interface BeforeRunAuthorizedInput {
   /**
-   * The client session context. `threadId`, `currentRunId` and `abortController` are already set
-   * for this run; `tools` and `state` still hold the previous run's values (read them from
+   * The client session context. `threadId` and `currentRunId` are already set for this
+   * run; `tools` and `state` still hold the previous run's values (read them from
    * `originalInput`).
    */
   session: ClientSession;
   /** The unique identifier for this run */
   runId: string;
+  /** Abort signal of this run. Aborted by `abort_run` or when the client disconnects. */
+  abortSignal: AbortSignal;
   /** The raw RunAgentInput sent by the client (messages, client tools, state, forwardedProps) */
   originalInput: AgentInput['originalInput'];
   /**

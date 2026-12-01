@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   waitForEventType,
   sendRunAgent,
+  sendToolResult,
   collectEventsUntil,
 } from '../test/test-utils';
 import { UseAIServer } from './server';
@@ -445,38 +446,149 @@ describe('Abort cause labelling', () => {
     // Keyed by the shared socket id; grabbed now since disconnect deletes it.
     const session = (server as any).clients.get(socket.id);
     expect(session).toBeDefined();
-    return { server, socket, session, runId };
+    // Grabbed now since the run removes its controller from inFlightRuns when it ends.
+    const [controller] = (server as any).inFlightRuns.get(session).keys() as Iterable<AbortController>;
+    expect(controller).toBeDefined();
+    return { server, socket, controller, runId };
   }
 
-  async function waitForAborted(session: any) {
+  async function waitForAborted(controller: AbortController) {
     const deadline = Date.now() + 3000;
-    while (!session.abortController?.signal.aborted && Date.now() < deadline) {
+    while (!controller.signal.aborted && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 25));
     }
   }
 
   test('handleAbortRun tags the signal as RunAbortedByUser', async () => {
-    const { server, socket, session, runId } = await startPendingToolRun(9330);
+    const { server, socket, controller, runId } = await startPendingToolRun(9330);
 
     socket.emit('message', { type: 'abort_run', data: { runId } });
-    await waitForAborted(session);
+    await waitForAborted(controller);
 
-    expect(session.abortController.signal.reason).toBeInstanceOf(RunAbortedByUser);
-    expect(session.abortController.signal.reason.name).toBe('RunAbortedByUser');
+    expect(controller.signal.reason).toBeInstanceOf(RunAbortedByUser);
+    expect(controller.signal.reason.name).toBe('RunAbortedByUser');
 
     socket.disconnect();
     server.close();
   });
 
   test('client disconnect tags the signal as RunAbortedByClientDisconnect', async () => {
-    const { server, socket, session } = await startPendingToolRun(9331);
+    const { server, socket, controller } = await startPendingToolRun(9331);
 
     socket.disconnect();
-    await waitForAborted(session);
+    await waitForAborted(controller);
 
-    expect(session.abortController.signal.reason).toBeInstanceOf(RunAbortedByClientDisconnect);
-    expect(session.abortController.signal.reason.name).toBe('RunAbortedByClientDisconnect');
+    expect(controller.signal.reason).toBeInstanceOf(RunAbortedByClientDisconnect);
+    expect(controller.signal.reason.name).toBe('RunAbortedByClientDisconnect');
 
+    server.close();
+  });
+
+  test('client disconnect aborts every in-flight run, not only the latest', async () => {
+    const port = 9332;
+    const model = createSequentialMockModel([
+      { toolCalls: [{ toolCallId: 'overlap-tool-1', toolName: 'pending_tool', input: {} }] },
+      { toolCalls: [{ toolCallId: 'overlap-tool-2', toolName: 'pending_tool', input: {} }] },
+    ]);
+    const inner = new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } });
+    const runs: Array<{ input: AgentInput; done: Promise<AgentResult> }> = [];
+    const agent: Agent = {
+      run(input, events) {
+        const done = inner.run(input, events);
+        runs.push({ input, done });
+        return done;
+      },
+      getName() { return 'recording'; },
+    };
+    const server = new UseAIServer({ port, agents: { test: agent }, defaultAgent: 'test' });
+    cleanup.trackServer(server);
+
+    const socket = await cleanup.createTestClient(port);
+    let toolCallEnds = 0;
+    const toolCallEndListeners: Array<() => void> = [];
+    socket.on('event', (event: any) => {
+      if (event.type !== EventType.TOOL_CALL_END) return;
+      toolCallEnds++;
+      toolCallEndListeners.forEach((listener) => listener());
+    });
+    const waitForToolCallEnds = (count: number) => new Promise<void>((resolve) => {
+      if (toolCallEnds >= count) return resolve();
+      toolCallEndListeners.push(() => { if (toolCallEnds >= count) resolve(); });
+    });
+    const sendRun = () => socket.emit('message', {
+      type: 'run_agent',
+      data: {
+        threadId: uuidv4(),
+        runId: uuidv4(),
+        messages: [{ id: uuidv4(), role: 'user', content: 'go' }],
+        tools: [{
+          name: 'pending_tool',
+          description: 'never resolves',
+          parameters: { type: 'object', properties: {} },
+        }] as Tool[],
+        state: null,
+        context: [],
+        forwardedProps: {},
+      },
+    });
+
+    // The first run is already waiting on its client tool when the second run starts.
+    sendRun();
+    await waitForToolCallEnds(1);
+    sendRun();
+    await waitForToolCallEnds(2);
+    expect(runs).toHaveLength(2);
+
+    socket.disconnect();
+
+    const settled = await Promise.race([
+      Promise.all(runs.map((run) => run.done)).then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
+    expect(settled).toBe(true);
+    for (const run of runs) {
+      expect(run.input.abortSignal?.reason).toBeInstanceOf(RunAbortedByClientDisconnect);
+    }
+
+    server.close();
+  });
+
+  test('abort_run stops only the run with the given runId', async () => {
+    const port = 9333;
+    const model = createSequentialMockModel([
+      { toolCalls: [{ toolCallId: 'aborted-tool', toolName: 'pending_tool', input: {} }] },
+      { toolCalls: [{ toolCallId: 'keep-tool', toolName: 'pending_tool', input: {} }] },
+      { text: 'second run done' },
+    ]);
+    const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } });
+    const server = new UseAIServer({ port, agents: { test: agent }, defaultAgent: 'test' });
+    cleanup.trackServer(server);
+
+    const socket = await cleanup.createTestClient(port);
+    const tools = [{
+      name: 'pending_tool',
+      description: 'waits for the client',
+      parameters: { type: 'object', properties: {} },
+    }] as Tool[];
+
+    const firstStarted = waitForEventType(socket, EventType.RUN_STARTED);
+    sendRunAgent(socket, { prompt: 'first', tools });
+    const firstRunId = ((await firstStarted) as { runId: string }).runId;
+    await waitForEventType(socket, EventType.TOOL_CALL_END);
+    sendRunAgent(socket, { prompt: 'second', tools });
+    await waitForEventType(socket, EventType.TOOL_CALL_END);
+
+    // Stop the earlier run while a later one is in flight
+    const aborted = waitForEventType(socket, EventType.RUN_ERROR);
+    socket.emit('message', { type: 'abort_run', data: { runId: firstRunId } });
+    expect(((await aborted) as { message: string }).message).toBe(ErrorCode.ABORTED);
+
+    // The later run was not aborted and its pending tool call is still resolvable
+    const finished = waitForEventType(socket, EventType.RUN_FINISHED);
+    sendToolResult(socket, 'keep-tool', { ok: true });
+    await finished;
+
+    socket.disconnect();
     server.close();
   });
 });

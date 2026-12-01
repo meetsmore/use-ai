@@ -22,12 +22,11 @@ function createTestSession(overrides: Partial<ClientSession> = {}): ClientSessio
 
 describe('createClientToolExecutor', () => {
   test('resolves when client sends result', async () => {
-    const session = createTestSession({
-      abortController: new AbortController(),
-    });
+    const abortController = new AbortController();
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
-    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1' });
+    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal });
 
     // Simulate client sending result
     const resolver = session.pendingToolCalls.get('tool-1');
@@ -40,10 +39,10 @@ describe('createClientToolExecutor', () => {
 
   test('rejects when abort signal fires during pending tool call', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
-    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1' });
+    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal });
 
     // Verify tool call is pending
     expect(session.pendingToolCalls.has('tool-1')).toBe(true);
@@ -62,11 +61,11 @@ describe('createClientToolExecutor', () => {
     const abortController = new AbortController();
     abortController.abort(); // Pre-abort
 
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
     await expect(
-      executor({ value: 'test' }, { toolCallId: 'tool-1' })
+      executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal })
     ).rejects.toThrow('Run aborted');
 
     // Should not have registered a pending tool call
@@ -75,10 +74,10 @@ describe('createClientToolExecutor', () => {
 
   test('surfaces the abort cause in the rejection message (user stop)', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
-    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1' });
+    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal });
     expect(session.pendingToolCalls.has('tool-1')).toBe(true);
 
     abortRun(abortController, new RunAbortedByUser());
@@ -90,20 +89,20 @@ describe('createClientToolExecutor', () => {
     const abortController = new AbortController();
     abortRun(abortController, new RunAbortedByClientDisconnect()); // Pre-abort with cause
 
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
     await expect(
-      executor({ value: 'test' }, { toolCallId: 'tool-1' })
+      executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal })
     ).rejects.toThrow('Run aborted by client disconnect');
   });
 
   test('abort listener does not interfere with normal resolution', async () => {
     const abortController = new AbortController();
-    const session = createTestSession({ abortController });
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
-    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1' });
+    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: abortController.signal });
 
     // Resolve normally
     const resolver = session.pendingToolCalls.get('tool-1');
@@ -116,11 +115,11 @@ describe('createClientToolExecutor', () => {
     abortController.abort();
   });
 
-  test('works without abortController (backward compatibility)', async () => {
-    const session = createTestSession(); // No abortController
+  test('works without an abort signal', async () => {
+    const session = createTestSession();
     const executor = createClientToolExecutor(session);
 
-    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1' });
+    const resultPromise = executor({ value: 'test' }, { toolCallId: 'tool-1', abortSignal: undefined });
 
     const resolver = session.pendingToolCalls.get('tool-1');
     resolver!(JSON.stringify({ ok: true }));

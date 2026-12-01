@@ -41,7 +41,8 @@ export async function handleMcpConfirmation(
   originalArgs: Record<string, unknown>,
   session: ClientSession,
   events: EventEmitter,
-  mcpHeaders?: McpHeadersMap
+  mcpHeaders: McpHeadersMap | undefined,
+  signal: AbortSignal | undefined
 ): Promise<unknown> {
   const { message, metadata, additional_columns } = confirmation._use_ai_metadata;
   const { provider, originalName: originalToolName, paramHeaders } = tool._remote;
@@ -67,7 +68,7 @@ export async function handleMcpConfirmation(
   });
 
   // Wait for user response
-  const approvalResult = await waitForApproval(session, toolCallId, { acceptsModifiedArgs: true });
+  const approvalResult = await waitForApproval(session, toolCallId, { acceptsModifiedArgs: true, signal });
 
   if (!approvalResult.approved) {
     logger.info('[MCP] Confirmation rejected by user', {
@@ -104,7 +105,7 @@ export async function handleMcpConfirmation(
     const result = await callTool(modifiedArgs, 'phase 1');
     if (isMcpConfirmationResponse(result)) {
       return handleMcpConfirmation(
-        result, toolCallId, tool, modifiedArgs, session, events, mcpHeaders
+        result, toolCallId, tool, modifiedArgs, session, events, mcpHeaders, signal
       );
     }
     return result;

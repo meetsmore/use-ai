@@ -15,6 +15,8 @@ export interface ServerToolContext {
   runId: string;
   /** Unique identifier for this specific tool call */
   toolCallId: string;
+  /** Abort signal of this run. Aborted by `abort_run` or when the client disconnects. */
+  abortSignal?: AbortSignal;
   /**
    * Request user approval during tool execution.
    * Use this for conditional approval based on runtime values.
