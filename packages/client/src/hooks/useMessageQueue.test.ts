@@ -32,8 +32,19 @@ describe('useMessageQueue', () => {
     });
 
     expect(sendFn).toHaveBeenCalledTimes(2);
-    expect(sendFn).toHaveBeenNthCalledWith(1, 'fails', undefined, undefined, undefined);
-    expect(sendFn).toHaveBeenNthCalledWith(2, 'second', undefined, undefined, undefined);
+    expect(sendFn).toHaveBeenNthCalledWith(1, 'fails', undefined, undefined, undefined, undefined);
+    expect(sendFn).toHaveBeenNthCalledWith(2, 'second', undefined, undefined, undefined, undefined);
+  });
+
+  test('passes the chat that newChat created to sendFn', async () => {
+    const sendFn = mock(async (_message: string) => {});
+    const { result } = renderHook(() => useMessageQueue(createOptions(sendFn)));
+
+    await act(async () => {
+      await result.current.sendMessage('hello', { newChat: true });
+    });
+
+    expect(sendFn).toHaveBeenCalledWith('hello', undefined, undefined, undefined, 'chat-id');
   });
 
   function queueBehindFailingSend() {

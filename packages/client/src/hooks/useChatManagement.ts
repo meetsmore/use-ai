@@ -58,7 +58,11 @@ export interface UseChatManagementReturn {
   /** Clears the current chat messages */
   clearCurrentChat: () => Promise<void>;
   /** Activates the pending chat (called when user sends first message) */
-  activatePendingChat: () => string | null;
+  /**
+   * Activates the pending chat. Pass `newChatId` for a chat that `createNewChat` just returned:
+   * it is activated even before the pending chat state has re-rendered.
+   */
+  activatePendingChat: (newChatId?: string) => string | null;
   /** Saves a user message to storage and reloads messages */
   saveUserMessage: (chatId: string, content: PersistedMessageContent) => Promise<boolean>;
   /**
@@ -265,22 +269,26 @@ export function useChatManagement({
    * Activates the pending chat (called when user sends first message).
    * Returns the activated chat ID, or null if no pending chat.
    */
-  const activatePendingChat = useCallback((): string | null => {
-    if (!pendingChatId) return null;
+  const activatePendingChat = useCallback((newChatId?: string): string | null => {
+    // A chat createNewChat just returned has no messages. This render's pendingChatId and
+    // messages may still be the previous chat's, so they are not used for it.
+    const chatId = newChatId ?? pendingChatId;
+    if (!chatId) return null;
+    const chatMessages = newChatId ? [] : messages;
 
-    logger.debug('[ChatManagement] Activating pending chat:', pendingChatId);
+    logger.debug('[ChatManagement] Activating pending chat:', chatId);
 
     // Load the chat's messages into the client for conversation history, also when the chat has
     // no messages, so the client's history is always the activated chat's.
     if (clientRef.current) {
-      clientRef.current.loadMessages(transformMessagesToClientFormat(messages));
-      logger.debug('[ChatManagement] Loaded', messages.length, 'existing messages into client');
+      clientRef.current.loadMessages(transformMessagesToClientFormat(chatMessages));
+      logger.debug('[ChatManagement] Loaded', chatMessages.length, 'existing messages into client');
     }
 
-    setCurrentChatId(pendingChatId);
+    setCurrentChatId(chatId);
     setPendingChatId(null);
 
-    return pendingChatId;
+    return chatId;
   }, [pendingChatId, clientRef, messages]);
 
   /** Saves a user message to storage. */

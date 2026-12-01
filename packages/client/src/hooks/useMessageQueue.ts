@@ -30,8 +30,12 @@ export interface SendMessageOptions {
 }
 
 export interface UseMessageQueueOptions {
-  /** The function that actually sends a message (the provider's handleSendMessage) */
-  sendFn: (message: string, attachments?: FileAttachment[], forwardedProps?: UseAIForwardedProps, hiddenText?: string) => Promise<void>;
+  /**
+   * The function that actually sends a message (the provider's handleSendMessage).
+   * `newChatId` is the chat that `newChat: true` just created. The send goes to it even when
+   * the provider has not re-rendered since the chat was created.
+   */
+  sendFn: (message: string, attachments?: FileAttachment[], forwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => Promise<void>;
   /** Creates a new chat */
   createNewChat: (options?: CreateChatOptions) => Promise<string>;
   /** Callback to open/close the chat panel */
@@ -107,9 +111,9 @@ export function useMessageQueue({
   const sendQueuedMessage = useCallback(async (message: string, options?: SendMessageOptions) => {
     const { newChat = false, attachments = [], openChat = true, metadata, agent, forwardedProps, hiddenText } = options ?? {};
 
-    if (newChat) {
-      await createNewChatRef.current({ metadata, agent });
-    }
+    // The send below can run before React re-renders with the new chat, so pass the chat's id
+    // instead of relying on the provider's state.
+    const newChatId = newChat ? await createNewChatRef.current({ metadata, agent }) : undefined;
 
     // Convert File[] to FileAttachment[]
     const fileAttachments: FileAttachment[] = await Promise.all(
@@ -131,7 +135,7 @@ export function useMessageQueue({
       })
     );
 
-    await sendFnRef.current(message, fileAttachments.length > 0 ? fileAttachments : undefined, forwardedProps, hiddenText);
+    await sendFnRef.current(message, fileAttachments.length > 0 ? fileAttachments : undefined, forwardedProps, hiddenText, newChatId);
 
     if (openChat && setOpenRef.current) {
       setOpenRef.current(true);
