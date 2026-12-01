@@ -162,7 +162,10 @@ export function useChatManagement({
     // Reuse last created blank chat if options match
     if (pendingChatId && messages.length === 0) {
       const existingChat = await repository.loadChat(pendingChatId);
+      // The stored chat must be empty too: `messages` can still be another chat's while
+      // loadChat is reloading, and callers rely on a new chat having no history.
       const optionsMatch = existingChat
+        && existingChat.messages.length === 0
         && existingChat.title === options?.title
         && deepEquals(existingChat.metadata, options?.metadata)
         && existingChat.agent === options?.agent;
@@ -285,6 +288,11 @@ export function useChatManagement({
       logger.debug('[ChatManagement] Loaded', chatMessages.length, 'existing messages into client');
     }
 
+    if (newChatId) {
+      // The displayed messages may still be another chat's (for example one the user opened
+      // while attachments were read). The new chat has none.
+      setMessages([]);
+    }
     setCurrentChatId(chatId);
     setPendingChatId(null);
     // The snapshot refs follow the state only after a render. Update them now, so a save that
@@ -293,7 +301,7 @@ export function useChatManagement({
     pendingChatIdSnapshot.current = null;
 
     return chatId;
-  }, [pendingChatId, clientRef, messages]);
+  }, [pendingChatId, clientRef, messages, setMessages]);
 
   /** Saves a user message to storage. */
   const saveUserMessage = useCallback(async (

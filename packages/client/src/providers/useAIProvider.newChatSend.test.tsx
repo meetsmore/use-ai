@@ -92,8 +92,12 @@ describe('UseAIProvider — sendMessage({ newChat: true })', () => {
     // send is not started by a user event (for example, from a timer). The queue then sends
     // before that render.
     reactGlobals.IS_REACT_ACT_ENVIRONMENT = false;
-    void sendMessage('fresh start', { newChat: true });
-    await tick(50);
+    const sending = sendMessage('fresh start', { newChat: true });
+    for (let waited = 0; runAgents().length < 2 && waited < 2000; waited += 10) {
+      await tick();
+    }
+    await sending;
+    await tick();
 
     const second = runAgents()[1];
     expect(second.threadId).not.toBe(previousChatId);
