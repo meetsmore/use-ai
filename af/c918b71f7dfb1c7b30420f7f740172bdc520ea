@@ -1,0 +1,27 @@
+packages/client/src/providers/useAIProvider.tsx
+  s_dcd20c27a7b625::t_3816bda153c109 794-795
+  s_dcd20c27a7b625::t_e2be82a026a6e2 727-729,734-736,741,760
+packages/client/src/providers/useAIProvider.approvalScope.test.tsx
+  s_dcd20c27a7b625::t_7933ef929610cc 55,57,207,226-258
+  s_dcd20c27a7b625::t_c62a708c3b7934 259-260
+packages/client/src/hooks/useServerEvents.ts
+  s_dcd20c27a7b625::t_e2be82a026a6e2 126-130,176,329,510
+README.md
+  s_dcd20c27a7b625::t_35a1da8e43dda4 546
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "afc918b71f7dfb1c7b30420f7f740172bdc520ea",
+  "prompts": {},
+  "sessions": {
+    "s_dcd20c27a7b625": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69fdba5c-e57c-46e6-a3d8-e0d8b173c58b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
