@@ -1,0 +1,21 @@
+packages/client/src/hooks/useChatManagement.ts
+  s_dcd20c27a7b625::t_2a7e60841d774d 165-166,168,291-295,304
+packages/client/src/providers/useAIProvider.newChatSend.test.tsx
+  s_dcd20c27a7b625::t_7459a9d8365f8b 95-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e835c34628beee53bde4e3b4c217835889b09cdc",
+  "prompts": {},
+  "sessions": {
+    "s_dcd20c27a7b625": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69fdba5c-e57c-46e6-a3d8-e0d8b173c58b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
