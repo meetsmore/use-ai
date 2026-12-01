@@ -757,7 +757,6 @@ export function UseAIProvider({
     const activeChatId = activatedChatId || chatManagement.currentChatId;
 
     serverEvents.streamingChatIdRef.current = activeChatId;
-    serverEvents.runFromChatRef.current = true;
 
     // The run's chat, history and agent are captured here, before the first await. The user can
     // switch chats while attachments are processed; everything below uses these values.
@@ -791,8 +790,6 @@ export function UseAIProvider({
         });
       } catch (error) {
         serverEvents.setLoading(false);
-        // No run was sent, so a later generate() run must not look like one from the chat.
-        serverEvents.runFromChatRef.current = false;
         throw error;
       } finally {
         setFileProcessingState(null);
@@ -831,14 +828,22 @@ export function UseAIProvider({
       ...messageForwardedProps,
     };
 
-    await client.sendPrompt(
-      message,
-      multimodalContent,
-      Object.keys(mergedForwardedProps).length > 0
-        ? mergedForwardedProps
-        : undefined,
-      runTarget
-    );
+    // Set only once the run is sent, so a send that fails earlier does not make a later
+    // generate() run look like one from the chat.
+    serverEvents.runFromChatRef.current = true;
+    try {
+      await client.sendPrompt(
+        message,
+        multimodalContent,
+        Object.keys(mergedForwardedProps).length > 0
+          ? mergedForwardedProps
+          : undefined,
+        runTarget
+      );
+    } catch (error) {
+      serverEvents.runFromChatRef.current = false;
+      throw error;
+    }
   }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
 
   // ── Message Queue (programmatic sendMessage) ────────────────────────────
