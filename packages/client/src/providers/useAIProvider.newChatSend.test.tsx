@@ -100,5 +100,7 @@ describe('UseAIProvider — sendMessage({ newChat: true })', () => {
     expect(chat.history.currentId).toBe(second.threadId as string);
     // The new chat's history is empty: only the new message goes to the AI.
     expect((second.messages as unknown[]).length).toBe(1);
+    // The new chat shows the message the user sent.
+    expect(chat.messages.map(m => [m.role, m.content])).toEqual([['user', 'fresh start']]);
   });
 });

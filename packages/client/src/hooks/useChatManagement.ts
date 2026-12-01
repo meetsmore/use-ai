@@ -287,6 +287,10 @@ export function useChatManagement({
 
     setCurrentChatId(chatId);
     setPendingChatId(null);
+    // The snapshot refs follow the state only after a render. Update them now, so a save that
+    // runs before that render (saveUserMessage right after this) sees the activated chat.
+    currentChatIdSnapshot.current = chatId;
+    pendingChatIdSnapshot.current = null;
 
     return chatId;
   }, [pendingChatId, clientRef, messages]);
