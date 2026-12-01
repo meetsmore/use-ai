@@ -52,8 +52,9 @@ const askFirst = defineTool('Asks the user before acting', async (ctx) => {
   return { ok: true };
 });
 
+let generate: (prompt: string) => Promise<void>;
 function Tools() {
-  useAI({ tools: { deleteItem, askFirst }, invisible: true });
+  ({ generate } = useAI({ tools: { deleteItem, askFirst }, invisible: true }));
   return null;
 }
 
@@ -203,7 +204,7 @@ describe('UseAIProvider — approvals outside the run\'s chat', () => {
     ]);
   });
 
-  test('keeps the approval when the user reopens the run\'s own chat', async () => {
+  test('keeps the approval when the run\'s chat is loaded again while shown', async () => {
     const run = await startRun();
     await requestDeleteApproval();
 
@@ -220,6 +221,41 @@ describe('UseAIProvider — approvals outside the run\'s chat', () => {
       await tick();
     });
     expect(deleteRuns).toBe(1);
+  });
+
+  test('keeps the approval of a run started with useAI().generate(), which has no chat', async () => {
+    render(
+      <UseAIProvider serverUrl="http://localhost:8081" renderChat={false}>
+        <Tools />
+        <ChatProbe />
+      </UseAIProvider>
+    );
+    await act(async () => {
+      socket.connected = true;
+      socketHandlers.get('connect')!();
+      await tick(0);
+    });
+    expect(chat.history.currentId).not.toBeNull();
+    await act(async () => {
+      await generate('delete it');
+      await tick();
+    });
+    const runAgent = sent.find(message => message.type === 'run_agent')!;
+    await act(async () => {
+      emit({ type: 'RUN_STARTED', threadId: runAgent.data.threadId, runId: runAgent.data.runId });
+      await tick();
+    });
+    await requestDeleteApproval();
+
+    expect(chat.tools.pending.tools).toHaveLength(1);
+    expect(approvalResponses()).toEqual([]);
+
+    await act(async () => {
+      await chat.history.create();
+      await tick();
+    });
+    expect(chat.tools.pending.tools).toHaveLength(1);
+    expect(approvalResponses()).toEqual([]);
   });
 
   test('answers a tool waiting in ctx.requestApproval with not approved', async () => {

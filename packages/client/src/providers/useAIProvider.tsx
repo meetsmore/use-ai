@@ -724,18 +724,21 @@ export function UseAIProvider({
   // `loading` would never clear.
   // A layout effect, so an approval that arrives while the user is in another
   // chat is rejected before it is painted there.
-  const { streamingChatIdRef } = serverEvents;
+  // Only runs sent from the chat have a chat. A run from `useAI().generate()`
+  // keeps its approvals whatever chat is shown.
+  const { streamingChatIdRef, runFromChatRef } = serverEvents;
   const displayedChatId = chatManagement.displayedChatId;
   const { pendingApprovals, rejectAll } = toolSystem;
   useLayoutEffect(() => {
     if (pendingApprovals.length === 0) return;
-    // Approvals exist only while a run is in flight, and the run's chat is
-    // set when it is sent. It is null when the run was sent with no chat open.
+    if (!runFromChatRef.current) return;
+    // The run's chat is set when it is sent. It is null when the run was sent
+    // with no chat open.
     const runChatId = streamingChatIdRef.current;
     if (runChatId === displayedChatId) return;
     logger.debug('[Provider] Rejecting approvals of a run in another chat:', runChatId);
     rejectAll('The user switched to another chat');
-  }, [pendingApprovals, displayedChatId, streamingChatIdRef, rejectAll]);
+  }, [pendingApprovals, displayedChatId, streamingChatIdRef, runFromChatRef, rejectAll]);
 
   // ── Abort ───────────────────────────────────────────────────────────────
 
@@ -754,6 +757,7 @@ export function UseAIProvider({
     const activeChatId = activatedChatId || chatManagement.currentChatId;
 
     serverEvents.streamingChatIdRef.current = activeChatId;
+    serverEvents.runFromChatRef.current = true;
 
     // The run's chat, history and agent are captured here, before the first await. The user can
     // switch chats while attachments are processed; everything below uses these values.
@@ -787,6 +791,8 @@ export function UseAIProvider({
         });
       } catch (error) {
         serverEvents.setLoading(false);
+        // No run was sent, so a later generate() run must not look like one from the chat.
+        serverEvents.runFromChatRef.current = false;
         throw error;
       } finally {
         setFileProcessingState(null);

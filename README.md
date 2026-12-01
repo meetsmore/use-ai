@@ -543,7 +543,7 @@ When the AI attempts to call a tool marked with `destructiveHint: true`:
 
 An approval can only be answered from the chat whose run asked for it:
 
-- Switching to another chat (or deleting the run's chat) rejects the pending approvals with the reason `The user switched to another chat`, also when the request arrives after the switch. The run then finishes in its own chat. Runtime approvals (`ctx.requestApproval`) resolve to `{ approved: false }`.
+- Switching to another chat (or deleting the run's chat) rejects the pending approvals with the reason `The user switched to another chat`, also when the request arrives after the switch. The run then finishes in its own chat (if the run's chat was deleted, its answer is not saved). Runtime approvals (`ctx.requestApproval`) resolve to `{ approved: false }`. This applies to runs sent from the chat; a run started with `useAI().generate()` belongs to no chat, so its approvals stay until answered.
 - When the run ends without an answer (stopped, failed, disconnected, or the provider unmounted), the pending approvals are dropped. Approving afterwards runs nothing.
 
 **Batch Approvals:**
