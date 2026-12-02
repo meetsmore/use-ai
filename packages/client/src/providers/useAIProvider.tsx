@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, ReactNode, useCallback, useRef, useMemo } from 'react';
 import type { UseAIConfig, AGUIEvent, AgentInfo, UseAIForwardedProps, EnabledFeatures } from '../types';
 import { UseAIFloatingButton } from '../components/UseAIFloatingButton';
 import { UseAIChatPanel } from '../components/UseAIChatPanel';
@@ -712,6 +712,22 @@ export function UseAIProvider({
     }
   }, [toolSystem.hasTools, toolSystem.aggregatedTools, connected]);
 
+  // ── Approvals Outside the Run's Chat ────────────────────────────────────
+
+  const { streamingChatIdRef, runFromChatRef } = serverEvents;
+  const displayedChatId = chatManagement.displayedChatId;
+  const { pendingApprovals, rejectAll } = toolSystem;
+  useLayoutEffect(() => {
+    if (pendingApprovals.length === 0) return;
+    if (!runFromChatRef.current) return;
+    // The run's chat is set when it is sent. It is null when the run was sent
+    // with no chat open.
+    const runChatId = streamingChatIdRef.current;
+    if (runChatId === displayedChatId) return;
+    logger.debug('[Provider] Rejecting approvals of a run in another chat:', runChatId);
+    rejectAll('The user switched to another chat');
+  }, [pendingApprovals, displayedChatId, streamingChatIdRef, runFromChatRef, rejectAll]);
+
   // ── Abort ───────────────────────────────────────────────────────────────
 
   const abortRun = useCallback(() => {
@@ -800,14 +816,22 @@ export function UseAIProvider({
       ...messageForwardedProps,
     };
 
-    await client.sendPrompt(
-      message,
-      multimodalContent,
-      Object.keys(mergedForwardedProps).length > 0
-        ? mergedForwardedProps
-        : undefined,
-      runTarget
-    );
+    // Set only once the run is sent, so a send that fails earlier does not make a later
+    // generate() run look like one from the chat.
+    serverEvents.runFromChatRef.current = true;
+    try {
+      await client.sendPrompt(
+        message,
+        multimodalContent,
+        Object.keys(mergedForwardedProps).length > 0
+          ? mergedForwardedProps
+          : undefined,
+        runTarget
+      );
+    } catch (error) {
+      serverEvents.runFromChatRef.current = false;
+      throw error;
+    }
   }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
 
   // ── Message Queue (programmatic sendMessage) ────────────────────────────

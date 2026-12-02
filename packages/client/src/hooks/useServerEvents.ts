@@ -123,6 +123,11 @@ export interface UseServerEventsReturn {
   executingTool: ExecutingToolDisplay | null;
   /** Ref tracking which chat the in-flight answer belongs to */
   streamingChatIdRef: React.MutableRefObject<string | null>;
+  /**
+   * True while the in-flight run was sent from the chat (not from `useAI().generate()`).
+   * Tells a run sent with no chat open (`streamingChatIdRef` is null) from one that has no chat.
+   */
+  runFromChatRef: React.MutableRefObject<boolean>;
   /** The in-flight answer split into ordered parts; empty between runs. */
   streamingParts: ChatStreamingPart[];
   /**
@@ -168,6 +173,7 @@ export function useServerEvents({
   // Mirror of streamingMessageId for the stable event handler.
   const streamingMessageIdRef = useRef<string | null>(null);
   const streamingChatIdRef = useRef<string | null>(null);
+  const runFromChatRef = useRef(false);
 
   // Mirror of `loading` for use from stable callbacks (handleDisconnect) where
   // the value would otherwise be captured at hook construction time.
@@ -320,6 +326,7 @@ export function useServerEvents({
     setStreamingMessageId(null);
     streamingMessageIdRef.current = null;
     streamingChatIdRef.current = null;
+    runFromChatRef.current = false;
     // Clear executingTool in case TOOL_CALL_END was never received
     // (e.g., stream truncated by token limit, or aborted mid-tool).
     setExecutingTool(null);
@@ -500,6 +507,7 @@ export function useServerEvents({
     clearStreamingParts,
     executingTool,
     streamingChatIdRef,
+    runFromChatRef,
     streamingParts: streamingPartsWithApprovals,
     handleToolResult,
     handleServerEvent,
