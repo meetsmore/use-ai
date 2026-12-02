@@ -16,7 +16,6 @@ import type {
   AGUIEvent,
   CorsOptions,
 } from './types';
-import { RateLimiter } from './rateLimiter';
 import { logger } from './logger';
 import { recordErrorTrace, startTracing } from './instrumentation';
 import { v4 as uuidv4 } from 'uuid';
@@ -40,6 +39,9 @@ import {
 import { SocketIOClientConnection } from './socketIOConnection';
 import { WebSocketClientConnection } from './webSocketConnection';
 
+/** Options of UseAIServerConfig that were removed with the built-in rate limits. */
+const REMOVED_RATE_LIMIT_OPTIONS = ['rateLimitMaxRequests', 'rateLimitWindowMs', 'rateLimitMaxLlmCalls'];
+
 // Re-export session types for external use
 export type { ClientSession, ClientConnection } from './agents/types';
 
@@ -54,7 +56,6 @@ export type { ClientSession, ClientConnection } from './agents/types';
  * - Emits AG-UI events (TEXT_MESSAGE_*, TOOL_CALL_*, etc.)
  * - Routes tool execution requests back to clients
  * - Maintains conversation history and state per session
- * - Handles rate limiting
  * - Supports plugins for extending functionality
  *
  * @example
@@ -110,10 +111,6 @@ export class UseAIServer {
     transport: 'socketio' | 'websocket';
     allowedOrigins?: readonly string[];
   };
-  private rateLimiter: RateLimiter;
-  // Counts LLM calls (one for each agent step), not runs. Off when rateLimitMaxLlmCalls is 0.
-  private llmCallRateLimiter: RateLimiter;
-  private cleanupInterval: NodeJS.Timeout;
   private plugins: UseAIServerPlugin[] = [];
   private messageHandlers: Map<string, MessageHandler> = new Map();
   private mcpEndpoints: RemoteMcpToolsProvider[] = [];
@@ -134,11 +131,21 @@ export class UseAIServer {
     // No-op after first call, so safe if multiple UseAIServer instances are created.
     startTracing(config.spanProcessors);
 
+    // The rate limit options were removed. JavaScript callers and spread configs get no type error,
+    // so say it at startup instead of dropping the limits silently.
+    // 0 and undefined meant 'off' before, so they lose nothing.
+    const removedRateLimitOptions = REMOVED_RATE_LIMIT_OPTIONS.filter(
+      option => Number((config as unknown as Record<string, unknown>)[option]) > 0,
+    );
+    if (removedRateLimitOptions.length > 0) {
+      logger.warn(
+        'Rate limit options were removed and are ignored. Limit each user in an auth plugin and unauthenticated traffic at the edge. See "Rate Limiting" in the README.',
+        { options: removedRateLimitOptions },
+      );
+    }
+
     this.config = {
       port: config.port ?? 8081,
-      rateLimitMaxRequests: config.rateLimitMaxRequests ?? 0,
-      rateLimitWindowMs: config.rateLimitWindowMs ?? 60000,
-      rateLimitMaxLlmCalls: config.rateLimitMaxLlmCalls ?? 0,
       maxHttpBufferSize: config.maxHttpBufferSize ?? 20 * 1024 * 1024, // 20MB default
       cors: config.cors,
       idleTimeout: config.idleTimeout ?? 30,
@@ -167,22 +174,8 @@ export class UseAIServer {
       defaultAgent: this.defaultAgentId,
     };
 
-    this.rateLimiter = new RateLimiter({
-      maxRequests: this.config.rateLimitMaxRequests,
-      windowMs: this.config.rateLimitWindowMs,
-    });
-    this.llmCallRateLimiter = new RateLimiter({
-      maxRequests: this.config.rateLimitMaxLlmCalls,
-      windowMs: this.config.rateLimitWindowMs,
-    });
-
     // Create client IP tracker
     this.clientIpTracker = createClientIpTracker();
-
-    this.cleanupInterval = setInterval(() => {
-      this.rateLimiter.cleanup();
-      this.llmCallRateLimiter.cleanup();
-    }, this.config.rateLimitWindowMs);
 
     // Create RemoteMcpToolsProvider instances (to reference remote tools)
     if (config.mcpEndpoints && config.mcpEndpoints.length > 0) {
@@ -236,19 +229,6 @@ export class UseAIServer {
         transport: 'websocket',
         onConnection: (socket) => this.acceptConnection(new WebSocketClientConnection(`ws-${uuidv4()}`, socket)),
       };
-    }
-
-    if (this.rateLimiter.isEnabled()) {
-      logger.info('Rate limiting enabled', {
-        maxRequests: this.config.rateLimitMaxRequests,
-        windowMs: this.config.rateLimitWindowMs,
-      });
-    }
-    if (this.llmCallRateLimiter.isEnabled()) {
-      logger.info('LLM call rate limiting enabled', {
-        maxLlmCalls: this.config.rateLimitMaxLlmCalls,
-        windowMs: this.config.rateLimitWindowMs,
-      });
     }
 
     this.serverHandle = this.runtimeAdapter.createServer(listener, {
@@ -389,7 +369,6 @@ export class UseAIServer {
 
   /**
    * Tears down a session whose connection has gone away.
-   * Rate limiting persists by IP address across connections, so it is not reset here.
    */
   private destroySession(session: ClientSession) {
     // Abort every in-flight run of this session, so their pending tool calls/approvals are released
@@ -515,27 +494,6 @@ export class UseAIServer {
         });
         return;
       }
-    }
-
-    // Rate limiting by IP address
-    const rateLimitCheck = this.rateLimiter.checkLimit(session.ipAddress);
-    if (!rateLimitCheck.allowed) {
-      const retryAfterSeconds = Math.ceil((rateLimitCheck.retryAfterMs || 0) / 1000);
-      recordErrorTrace({
-        runId,
-        errorCategory: 'rate_limit_exceeded',
-        errorMessage: 'Rate limit exceeded',
-        sessionId: session.clientId,
-        threadId,
-        ipAddress: session.ipAddress,
-        metadata: { ...forwardedProps?.telemetryMetadata, retryAfterSeconds },
-      });
-      this.sendEvent(session.socket, {
-        type: EventType.RUN_ERROR,
-        message: `Rate limit exceeded. Please try again in ${retryAfterSeconds} seconds.`,
-        timestamp: Date.now(),
-      });
-      return;
     }
 
     // Update session
@@ -928,10 +886,6 @@ export class UseAIServer {
       systemPrompt,
       originalInput: message.data,
       mcpHeaders,
-      // Uses the same key as the run rate limit above.
-      llmCallLimit: this.llmCallRateLimiter.isEnabled()
-        ? { consume: () => this.llmCallRateLimiter.checkLimit(session.ipAddress) }
-        : undefined,
       abortSignal: abortController.signal,
     };
 
@@ -1209,7 +1163,6 @@ export class UseAIServer {
    * Stops accepting new connections and terminates all existing connections.
    */
   public async close() {
-    clearInterval(this.cleanupInterval);
 
     // Clean up all MCP endpoints
     this.mcpEndpoints.forEach(endpoint => endpoint.destroy());
