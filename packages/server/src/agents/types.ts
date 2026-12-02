@@ -51,8 +51,6 @@ export interface ClientSession {
   state: unknown;
   /** Map of pending tool calls awaiting results from the client. Key: toolCallId, Value: resolver function */
   pendingToolCalls: Map<string, (content: string) => void>;
-  /** AbortController for cancelling the current run */
-  abortController?: AbortController;
   /** Cached MCP tools for this session, keyed by endpoint URL */
   mcpToolsCache?: Map<string, ToolDefinition[]>;
   /** Hash of auth headers used for cache key */
@@ -90,6 +88,11 @@ export interface AgentInput {
    * overlapping runs on one connection cannot overwrite or clear each other's headers.
    */
   mcpHeaders?: import('@meetsmore-oss/use-ai-core').McpHeadersMap;
+  /**
+   * Abort signal of this run. Aborted by `abort_run` or when the client disconnects.
+   * Runs can overlap on one session, so each run has its own signal.
+   */
+  abortSignal: AbortSignal;
 }
 
 /**

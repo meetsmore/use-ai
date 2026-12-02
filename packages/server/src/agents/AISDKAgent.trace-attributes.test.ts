@@ -58,6 +58,7 @@ function createInput(telemetryMetadata: Record<string, unknown>): AgentInput {
       ipAddress: '127.0.0.1',
     },
     runId,
+    abortSignal: new AbortController().signal,
     messages: [{ role: 'user', content: 'Hello' }],
     tools: [],
     state: null,

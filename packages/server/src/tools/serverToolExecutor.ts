@@ -38,7 +38,7 @@ export function createServerToolExecutor(
   session: ClientSession,
   events: EventEmitter
 ): ToolExecutor {
-  return async (rawArgs, { toolCallId, argsEdited }): Promise<ToolResult> => {
+  return async (rawArgs, { toolCallId, argsEdited, abortSignal }): Promise<ToolResult> => {
     // The AI SDK passes tool input through without checking it against the schema,
     // so the tool's own Zod schema is the only check before execute runs.
     let args = rawArgs;
@@ -70,6 +70,7 @@ export function createServerToolExecutor(
       state: session.state,
       runId: session.currentRunId || '',
       toolCallId,
+      abortSignal,
       requestApproval: async ({ message, metadata }) => {
         const approvalId = `${toolCallId}-approval-${Date.now()}`;
 
@@ -90,7 +91,7 @@ export function createServerToolExecutor(
           metadata,
         });
 
-        return waitForApproval(session, approvalId);
+        return waitForApproval(session, approvalId, { signal: abortSignal });
       },
     };
 

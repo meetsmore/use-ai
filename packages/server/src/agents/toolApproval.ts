@@ -23,12 +23,16 @@ export type ToolArguments = Record<string, unknown>;
 export type ToolResult = unknown;
 
 /**
+ * Options an executor receives. `toolCallId` and `abortSignal` come from AI SDK's tool
+ * execute options (`abortSignal` is the one the run passed to `streamText`);
+ * `argsEdited` is set by the approval wrapper.
+ */
+export type ToolExecuteOptions = { toolCallId: string; argsEdited?: boolean; abortSignal?: AbortSignal };
+
+/**
  * Tool executor function signature
  */
-export type ToolExecutor = (
-  args: ToolArguments,
-  options: { toolCallId: string; argsEdited?: boolean },
-) => Promise<ToolResult>;
+export type ToolExecutor = (args: ToolArguments, options: ToolExecuteOptions) => Promise<ToolResult>;
 
 /**
  * Determines if a tool needs user approval before execution.
@@ -55,16 +59,18 @@ export const EDITS_NOT_ACCEPTED_REASON =
  *
  * @param session - The client session containing pendingToolApprovals map
  * @param toolCallId - The ID of the tool call awaiting approval
- * @param options - `acceptsModifiedArgs`: the caller applies edited arguments
+ * @param options - `signal`: abort signal of the run, usually `abortSignal` from the tool execute options.
+ *   Required so that no caller silently waits without one.
+ *   `acceptsModifiedArgs`: the caller applies edited arguments.
  * @returns Promise that resolves with approval result
  */
 export function waitForApproval(
   session: ClientSession,
   toolCallId: string,
-  options: { acceptsModifiedArgs?: boolean } = {}
+  options: { signal: AbortSignal | undefined; acceptsModifiedArgs?: boolean }
 ): Promise<ToolApprovalResult> {
   return new Promise((resolve, reject) => {
-    const signal = session.abortController?.signal;
+    const { signal } = options;
     // Check if already aborted (e.g., client disconnected before approval requested)
     if (signal?.aborted) {
       reject(createAbortError(signal));
@@ -144,7 +150,7 @@ export function createApprovalWrapper(
   events: EventEmitter,
   actualExecutor: ToolExecutor
 ): ToolExecutor {
-  return async (args: ToolArguments, options: { toolCallId: string }): Promise<ToolResult> => {
+  return async (args: ToolArguments, options: ToolExecuteOptions): Promise<ToolResult> => {
     const annotations = getToolAnnotations(toolDef);
 
     logger.info('Tool requires approval', {
@@ -164,7 +170,7 @@ export function createApprovalWrapper(
     });
 
     // Wait for approval from client
-    const approvalResult = await waitForApproval(session, options.toolCallId, { acceptsModifiedArgs: true });
+    const approvalResult = await waitForApproval(session, options.toolCallId, { acceptsModifiedArgs: true, signal: options.abortSignal });
 
     if (approvalResult.approved) {
       const { modifiedArgs } = approvalResult;

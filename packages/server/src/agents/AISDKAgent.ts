@@ -41,7 +41,7 @@ import type {
 import { logger } from '../logger';
 import { applyCacheBreakpoints, type CacheBreakpointFn } from './anthropicCache';
 import { getToolAnnotations } from '../utils';
-import { toolNeedsApproval, createApprovalWrapper, type ToolArguments, type ToolResult } from './toolApproval';
+import { toolNeedsApproval, createApprovalWrapper, type ToolExecutor } from './toolApproval';
 
 /**
  * API error structure for error handling
@@ -128,6 +128,8 @@ interface RunContext {
   readonly staticSystemMessages: SystemModelMessage[] | undefined;
   /** Effective config for this run (from hooks.loadConfig, defaults applied) */
   readonly resolved: ResolvedRunConfig;
+  /** Abort signal of this run (runs can overlap on one session) */
+  readonly abortSignal: AbortSignal;
 
   // Streaming state (mutated during run)
   streamTextStarted: boolean;
@@ -569,6 +571,7 @@ export class AISDKAgent implements Agent {
       originalInput,
       mcpHeaders,
       staticSystemMessages,
+      abortSignal: input.abortSignal,
       resolved: {
         model: runConfig.model,
         temperature: runConfig.temperature,
@@ -806,7 +809,7 @@ export class AISDKAgent implements Agent {
         stopWhen: stepCountIs(1),
         maxOutputTokens: stepMaxOutputTokens,
         temperature: ctx.resolved.temperature,
-        abortSignal: ctx.session.abortController?.signal,
+        abortSignal: ctx.abortSignal,
         providerOptions: ctx.resolved.providerOptions,
         experimental_telemetry: span.active
           ? { isEnabled: true, functionId: 'use-ai', metadata: stepConfig.metadata }
@@ -833,8 +836,8 @@ export class AISDKAgent implements Agent {
       // the missing tool_result, leaving an orphaned tool_use that breaks the
       // next request. An aborted step is not "finished": skip STEP_FINISHED and
       // let finalizeAbortedRun synthesize the {aborted:true} results instead.
-      if (ctx.session.abortController?.signal.aborted) {
-        span.endWithError(abortReasonMessage(ctx.session.abortController?.signal));
+      if (ctx.abortSignal.aborted) {
+        span.endWithError(abortReasonMessage(ctx.abortSignal));
         events.emit<RunErrorEvent>({
           type: EventType.RUN_ERROR,
           message: ErrorCode.ABORTED,
@@ -1474,8 +1477,8 @@ export class AISDKAgent implements Agent {
     // when a non-AbortError is thrown while the abort signal is set (e.g. a
     // model/tool error racing with the abort): report it as ABORTED so the
     // client persists partial state instead of seeing a generic error.
-    if (ctx.session.abortController?.signal.aborted) {
-      span.endWithError(abortReasonMessage(ctx.session.abortController?.signal));
+    if (ctx.abortSignal.aborted) {
+      span.endWithError(abortReasonMessage(ctx.abortSignal));
       events.emit<RunErrorEvent>({
         type: EventType.RUN_ERROR,
         message: ErrorCode.ABORTED,
@@ -1619,8 +1622,8 @@ export class AISDKAgent implements Agent {
     session: ClientSession,
     events: EventEmitter,
     mcpHeaders: McpHeadersMap | undefined
-  ): (args: ToolArguments, options: { toolCallId: string }) => Promise<ToolResult> {
-    return async (args: ToolArguments, { toolCallId }) => {
+  ): ToolExecutor {
+    return async (args, { toolCallId, abortSignal }) => {
       logger.info('[MCP] Executing remote tool', {
         toolName: remoteTool.name,
         toolCallId,
@@ -1646,7 +1649,8 @@ export class AISDKAgent implements Agent {
                   args as Record<string, unknown>,
                   session,
                   events,
-                  mcpHeaders
+                  mcpHeaders,
+                  abortSignal
                 );
               }
               break;

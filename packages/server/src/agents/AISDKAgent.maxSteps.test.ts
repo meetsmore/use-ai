@@ -151,6 +151,7 @@ function createTestInput(tools: ServerToolDefinition[]): AgentInput {
       ipAddress: '127.0.0.1',
     },
     runId,
+    abortSignal: new AbortController().signal,
     messages: [{ role: 'user', content: 'loop' }],
     tools,
     state: null,
