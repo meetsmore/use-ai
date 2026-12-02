@@ -714,18 +714,6 @@ export function UseAIProvider({
 
   // ── Approvals Outside the Run's Chat ────────────────────────────────────
 
-  // An approval belongs to the chat its run was sent from. Switching to
-  // another chat (or deleting the run's chat) does not end the run: the server
-  // keeps waiting for the answer, so the approval would show over a different
-  // chat and, if approved, run a tool for a conversation the user no longer
-  // sees. Reject it instead, so the run finishes and the user can send again.
-  // Also covers an approval that arrives after the user switched away.
-  // Not endRun(): it answers nothing, so the server would wait forever and
-  // `loading` would never clear.
-  // A layout effect, so an approval that arrives while the user is in another
-  // chat is rejected before it is painted there.
-  // Only runs sent from the chat have a chat. A run from `useAI().generate()`
-  // keeps its approvals whatever chat is shown.
   const { streamingChatIdRef, runFromChatRef } = serverEvents;
   const displayedChatId = chatManagement.displayedChatId;
   const { pendingApprovals, rejectAll } = toolSystem;
