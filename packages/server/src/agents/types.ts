@@ -61,8 +61,8 @@ export interface ClientSession {
   pendingToolApprovals: Map<string, (result: ToolApprovalResult) => void>;
   /**
    * `runId` of every RUN_FINISHED event sent on this connection (the Langfuse trace ID when
-   * tracing is on). `FeedbackPlugin` accepts feedback only for these, so a client can rate only
-   * answers from runs that passed the server's auth hooks. Set by `UseAIServer`.
+   * tracing is on). `FeedbackPlugin` accepts feedback only for these, so only a client whose run
+   * passed the server's auth hooks can write feedback. Set by `UseAIServer`.
    */
   finishedRunIds?: Set<string>;
 }
