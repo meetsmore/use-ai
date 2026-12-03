@@ -73,6 +73,9 @@ export function DefaultMessage({
   const reasoningParts = streaming
     ? getReasoningPartsFromStreamingParts(streamingParts)
     : message.reasoningParts ?? [];
+  // A block can be stored with no text (the provider returned only an encrypted
+  // value, which is kept to replay the turn), so there may be nothing to show.
+  const hasReasoningText = reasoningParts.some(part => part.text.trim());
 
   return (
     <div
@@ -169,7 +172,7 @@ export function DefaultMessage({
       )}
       {message.role === 'assistant' ? (
         <>
-          {reasoningParts.length > 0 && (
+          {hasReasoningText && (
             <Reasoning
               reasoningParts={reasoningParts}
               isStreaming={streaming}
