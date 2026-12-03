@@ -31,6 +31,11 @@ mock.module('../instrumentation', () => ({
 // Import after mocking
 import { FeedbackPlugin } from './FeedbackPlugin';
 
+/** A session on which runs returned the given trace IDs in RUN_FINISHED. */
+function sessionWithFinishedRuns(...traceIds: string[]): ClientSession {
+  return { clientId: 'client-test', finishedRunIds: new Set(traceIds) } as unknown as ClientSession;
+}
+
 describe('FeedbackPlugin (singleton enabled)', () => {
   beforeEach(() => {
     mockScore.mockClear();
@@ -93,7 +98,7 @@ describe('FeedbackPlugin (singleton enabled)', () => {
         },
       });
 
-      const session = {} as ClientSession;
+      const session = sessionWithFinishedRuns('trace-abc');
       const message = {
         type: 'message_feedback',
         data: {
@@ -125,7 +130,7 @@ describe('FeedbackPlugin (singleton enabled)', () => {
         },
       });
 
-      const session = {} as ClientSession;
+      const session = sessionWithFinishedRuns('trace-def');
       const message = {
         type: 'message_feedback',
         data: {
@@ -157,7 +162,7 @@ describe('FeedbackPlugin (singleton enabled)', () => {
         },
       });
 
-      const session = {} as ClientSession;
+      const session = sessionWithFinishedRuns('trace-ghi');
       const message = {
         type: 'message_feedback',
         data: {
@@ -184,7 +189,7 @@ describe('FeedbackPlugin (singleton enabled)', () => {
         },
       });
 
-      const session = {} as ClientSession;
+      const session = sessionWithFinishedRuns('trace-x');
 
       // First feedback
       await feedbackHandler!(session, {
@@ -203,6 +208,51 @@ describe('FeedbackPlugin (singleton enabled)', () => {
       const calls = mockScore.mock.calls as unknown as Array<[{ id: string }]>;
       expect(calls[0][0].id).toBe('msg-same-user-feedback');
       expect(calls[1][0].id).toBe('msg-same-user-feedback');
+    });
+  });
+
+  describe('traces not returned on this connection', () => {
+    function getHandler(plugin: FeedbackPlugin): Function {
+      let feedbackHandler: Function | undefined;
+      plugin.registerHandlers({
+        registerMessageHandler: (type: string, handler: Function) => {
+          if (type === 'message_feedback') feedbackHandler = handler;
+        },
+      });
+      return feedbackHandler!;
+    }
+
+    test('drops feedback for a trace no run on this connection returned', async () => {
+      const handler = getHandler(new FeedbackPlugin());
+
+      await handler(sessionWithFinishedRuns('trace-own'), {
+        type: 'message_feedback',
+        data: { messageId: 'msg-other', traceId: 'trace-of-someone-else', feedback: 'upvote' },
+      });
+
+      expect(mockScore).not.toHaveBeenCalled();
+    });
+
+    test('drops feedback before any run finished on this connection', async () => {
+      const handler = getHandler(new FeedbackPlugin());
+
+      await handler(sessionWithFinishedRuns(), {
+        type: 'message_feedback',
+        data: { messageId: 'msg-early', traceId: 'trace-early', feedback: 'downvote' },
+      });
+
+      expect(mockScore).not.toHaveBeenCalled();
+    });
+
+    test('drops feedback when the session does not track finished runs', async () => {
+      const handler = getHandler(new FeedbackPlugin());
+
+      await handler({ clientId: 'client-custom' } as unknown as ClientSession, {
+        type: 'message_feedback',
+        data: { messageId: 'msg-custom', traceId: 'trace-custom', feedback: 'upvote' },
+      });
+
+      expect(mockScore).not.toHaveBeenCalled();
     });
   });
 
@@ -238,7 +288,7 @@ describe('FeedbackPlugin with a real LangfuseClient', () => {
         },
       });
 
-      await feedbackHandler!({} as ClientSession, {
+      await feedbackHandler!(sessionWithFinishedRuns('trace-real'), {
         type: 'message_feedback',
         data: { messageId: 'msg-real', traceId: 'trace-real', feedback: 'downvote' },
       });

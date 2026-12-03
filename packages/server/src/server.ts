@@ -1,7 +1,7 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { ModelMessage, ToolModelMessage } from 'ai';
 import { createHash } from 'crypto';
-import { EventType, ErrorCode, type McpHeadersMap, type UseAIForwardedProps, type ResolveAttachments } from '@meetsmore-oss/use-ai-core';
+import { EventType, ErrorCode, type McpHeadersMap, type UseAIForwardedProps, type ResolveAttachments, type RunFinishedEvent } from '@meetsmore-oss/use-ai-core';
 import { resolveAttachmentParts, countRefParts, dropRemoteUrlParts } from './attachmentResolution';
 import type {
   UseAIServerConfig,
@@ -354,6 +354,7 @@ export class UseAIServer {
       state: null,
       pendingToolCalls: new Map(),
       pendingToolApprovals: new Map(),
+      finishedRunIds: new Set(),
     };
 
     this.clients.set(connection.id, session);
@@ -872,6 +873,9 @@ export class UseAIServer {
     // Create event emitter that forwards all events to client
     const eventEmitter: EventEmitter = {
       emit: <T extends AGUIEventExtended>(event: T) => {
+        if (event.type === EventType.RUN_FINISHED) {
+          session.finishedRunIds?.add((event as RunFinishedEvent).runId);
+        }
         this.sendEvent(session.socket, event);
       },
     };
