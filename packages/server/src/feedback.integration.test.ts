@@ -18,6 +18,7 @@ import {
   collectEventsUntil,
 } from '../test/test-utils';
 import type { LangfuseClient } from '@langfuse/client';
+import type { Agent } from './agents/types';
 import type { Socket } from 'socket.io-client';
 
 // Mock Langfuse client factory
@@ -314,6 +315,59 @@ describe('Feedback Integration', () => {
 
       first.disconnect();
       second.disconnect();
+      server.close();
+    });
+
+    test('matches the trace ID the server returned, not the runId the client sent', async () => {
+      const port = 9111;
+
+      // With tracing on, RUN_FINISHED carries the Langfuse trace ID instead of the request's runId.
+      const tracedAgent: Agent = {
+        getName: () => 'traced',
+        run: async (input, events) => {
+          events.emit({ type: EventType.RUN_STARTED, threadId: input.session.threadId, runId: input.runId });
+          events.emit({ type: EventType.RUN_FINISHED, threadId: input.session.threadId, runId: `trace-for-${input.runId}` });
+          return { success: true, conversationHistory: [] };
+        },
+      };
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({
+        port,
+        agents: { traced: tracedAgent },
+        defaultAgent: 'traced',
+        plugins: [feedbackPlugin],
+      });
+      cleanup.trackServer(server);
+
+      const socket = await cleanup.createTestClient(port);
+      const eventsPromise = collectEventsUntil(socket, EventType.RUN_FINISHED);
+      sendRunAgent(socket, { prompt: 'Hello' });
+      const events = await eventsPromise;
+      const requestRunId = (events.find(e => e.type === EventType.RUN_STARTED) as { runId: string }).runId;
+      const traceId = (events.find(e => e.type === EventType.RUN_FINISHED) as { runId: string }).runId;
+      expect(traceId).toBe(`trace-for-${requestRunId}`);
+
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-request-run-id', traceId: requestRunId, feedback: 'downvote' },
+      });
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-trace-id', traceId, feedback: 'upvote' },
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockScore).toHaveBeenCalledTimes(1);
+      expect(mockScore).toHaveBeenCalledWith({
+        traceId,
+        name: 'user-feedback',
+        value: 1,
+        id: 'msg-trace-id-user-feedback',
+      });
+
+      socket.disconnect();
       server.close();
     });
 
