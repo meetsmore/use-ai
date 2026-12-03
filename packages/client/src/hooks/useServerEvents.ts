@@ -492,8 +492,15 @@ export function useServerEvents({
   // rejecting needs no update here.
   const { pendingApprovals } = toolSystem;
   const streamingPartsWithApprovals = useMemo(() => {
-    if (pendingApprovals.length === 0) return streamingParts;
-    return streamingParts.map(part =>
+    // A reasoning block with no text (the provider sent only an encrypted
+    // value) is not a part to show. getTurnParts skips it in the saved turn,
+    // so it is left out here too and both give the same parts.
+    const isBlankReasoning = (part: ChatStreamingPart) => part.kind === 'reasoning' && !part.text.trim();
+    const shownParts = streamingParts.some(isBlankReasoning)
+      ? streamingParts.filter(part => !isBlankReasoning(part))
+      : streamingParts;
+    if (pendingApprovals.length === 0) return shownParts;
+    return shownParts.map(part =>
       part.kind === 'tool_call' && part.status === 'running'
         && pendingApprovals.some(pending => isApprovalForToolCall(pending, part.toolCallId))
         ? { ...part, status: 'awaiting-approval' as const }
