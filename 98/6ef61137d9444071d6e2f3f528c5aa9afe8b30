@@ -1,0 +1,32 @@
+packages/server/src/feedback.integration.test.ts
+  s_f1d2555195956d::t_6c541fe84928d8 333
+  s_f1d2555195956d::t_71a53eb224bc63 21,36-44,131,138,147,170,176,184,207,213,259-332,334-359,409,416,428
+packages/server/src/server.ts
+  s_f1d2555195956d::t_661d5e352c106a 357,876-878
+  s_f1d2555195956d::t_0e91bfb1515afd 4
+packages/server/src/plugins/FeedbackPlugin.ts
+  s_f1d2555195956d::t_c98241b54ba79c 71-75,77,86-93
+  s_f1d2555195956d::t_f336b6173411f6 94
+README.md
+  s_f1d2555195956d::t_040e1984b34538 1434-1435
+packages/server/src/plugins/FeedbackPlugin.test.ts
+  s_f1d2555195956d::t_14a9de07c2ba02 34-38,101,133,165,192,214-258,291
+packages/server/src/agents/types.ts
+  s_f1d2555195956d::t_661d5e352c106a 62-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "986ef61137d9444071d6e2f3f528c5aa9afe8b30",
+  "prompts": {},
+  "sessions": {
+    "s_f1d2555195956d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24aa484e-8920-499c-8e99-e5078a15ce2b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
