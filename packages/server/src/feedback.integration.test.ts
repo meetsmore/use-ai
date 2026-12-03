@@ -391,14 +391,26 @@ describe('Feedback Integration', () => {
       cleanup.trackServer(server);
 
       const socket = await cleanup.createTestClient(port);
+      const refusedRunId = 'run-refused-by-hook';
       const eventsPromise = collectEventsUntil(socket, EventType.RUN_ERROR);
-      sendRunAgent(socket, { prompt: 'Hello' });
+      socket.emit('message', {
+        type: 'run_agent',
+        data: {
+          threadId: 'thread-refused',
+          runId: refusedRunId,
+          messages: [{ id: 'msg-user', role: 'user', content: 'Hello' }],
+          tools: [],
+          state: null,
+          context: [],
+          forwardedProps: {},
+        },
+      });
       const events = await eventsPromise;
-      const runStarted = events.find(e => e.type === EventType.RUN_STARTED) as { runId: string } | undefined;
 
+      // Rate the refused run's own runId: the only ID the client could know for it.
       socket.emit('message', {
         type: 'message_feedback',
-        data: { messageId: 'msg-refused', traceId: runStarted?.runId ?? 'no-run-started', feedback: 'upvote' },
+        data: { messageId: 'msg-refused', traceId: refusedRunId, feedback: 'upvote' },
       });
 
       await new Promise(resolve => setTimeout(resolve, 100));
