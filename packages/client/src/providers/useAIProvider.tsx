@@ -736,12 +736,14 @@ export function UseAIProvider({
 
   // ── Message Sending ─────────────────────────────────────────────────────
 
-  const handleSendMessage = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string) => {
+  const handleSendMessage = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
     if (!clientRef.current) return;
 
     serverEvents.clearStreamingParts();
 
-    const activatedChatId = chatManagement.activatePendingChat();
+    // newChatId comes from sendMessage({ newChat: true }), which can call this before the
+    // provider re-renders with the chat it created.
+    const activatedChatId = chatManagement.activatePendingChat(newChatId);
     const activeChatId = activatedChatId || chatManagement.currentChatId;
 
     serverEvents.streamingChatIdRef.current = activeChatId;
