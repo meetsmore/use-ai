@@ -59,6 +59,12 @@ export interface ClientSession {
   mcpToolsCacheTimestamp?: number;
   /** Map of pending tool approvals awaiting user decision. Key: toolCallId, Value: resolver function */
   pendingToolApprovals: Map<string, (result: ToolApprovalResult) => void>;
+  /**
+   * `runId` of every RUN_FINISHED event sent on this connection (the Langfuse trace ID when
+   * tracing is on). `FeedbackPlugin` accepts feedback only for these, so only a client whose run
+   * passed the server's auth hooks can write feedback. Set by `UseAIServer`.
+   */
+  finishedRunIds?: Set<string>;
 }
 
 /**

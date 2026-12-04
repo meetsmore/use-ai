@@ -1431,6 +1431,8 @@ The plugin reads Langfuse credentials from `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_S
 
 If these are set, the `FeedbackPlugin` will be enabled automatically.
 
+The plugin accepts feedback only for a trace that a run on the same connection returned in `RUN_FINISHED`. Such a run passed your `beforeRunAuthorized` and `beforeRunAgent` hooks, so a client that cannot run cannot write scores. Feedback on an answer from an earlier connection (after a page reload or reconnect) or from another tab is dropped.
+
 **Client setup:**
 
 The built-in chat UI includes feedback buttons automatically when the server has `FeedbackPlugin` enabled.

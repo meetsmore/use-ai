@@ -18,6 +18,8 @@ import {
   collectEventsUntil,
 } from '../test/test-utils';
 import type { LangfuseClient } from '@langfuse/client';
+import type { Agent } from './agents/types';
+import type { Socket } from 'socket.io-client';
 
 // Mock Langfuse client factory
 const mockScore = mock(() => {});
@@ -31,6 +33,15 @@ function createMockLangfuseClient(): LangfuseClient {
 }
 
 const cleanup = new TestCleanupManager();
+
+/** Runs the agent once on this connection and returns the trace ID from RUN_FINISHED. */
+async function runOnce(socket: Socket): Promise<string> {
+  const eventsPromise = collectEventsUntil(socket, EventType.RUN_FINISHED);
+  sendRunAgent(socket, { prompt: 'Hello' });
+  const events = await eventsPromise;
+  const runFinished = events.find(e => e.type === EventType.RUN_FINISHED) as { runId: string };
+  return runFinished.runId;
+}
 
 afterAll(() => {
   cleanup.cleanup();
@@ -118,16 +129,14 @@ describe('Feedback Integration', () => {
       cleanup.trackServer(server);
 
       const socket = await cleanup.createTestClient(port);
-
-      // Wait for connection to be established
-      await new Promise(resolve => setTimeout(resolve, 100));
+      const traceId = await runOnce(socket);
 
       // Send feedback message
       socket.emit('message', {
         type: 'message_feedback',
         data: {
           messageId: 'msg-integration-test',
-          traceId: 'trace-integration-test',
+          traceId,
           feedback: 'upvote',
         },
       });
@@ -136,7 +145,7 @@ describe('Feedback Integration', () => {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(mockScore).toHaveBeenCalledWith({
-        traceId: 'trace-integration-test',
+        traceId,
         name: 'user-feedback',
         value: 1,
         id: 'msg-integration-test-user-feedback',
@@ -159,13 +168,13 @@ describe('Feedback Integration', () => {
       cleanup.trackServer(server);
 
       const socket = await cleanup.createTestClient(port);
-      await new Promise(resolve => setTimeout(resolve, 100));
+      const traceId = await runOnce(socket);
 
       socket.emit('message', {
         type: 'message_feedback',
         data: {
           messageId: 'msg-thumbs-down',
-          traceId: 'trace-thumbs-down',
+          traceId,
           feedback: 'downvote',
         },
       });
@@ -173,7 +182,7 @@ describe('Feedback Integration', () => {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(mockScore).toHaveBeenCalledWith({
-        traceId: 'trace-thumbs-down',
+        traceId,
         name: 'user-feedback',
         value: 0,
         id: 'msg-thumbs-down-user-feedback',
@@ -196,13 +205,13 @@ describe('Feedback Integration', () => {
       cleanup.trackServer(server);
 
       const socket = await cleanup.createTestClient(port);
-      await new Promise(resolve => setTimeout(resolve, 100));
+      const traceId = await runOnce(socket);
 
       socket.emit('message', {
         type: 'message_feedback',
         data: {
           messageId: 'msg-null-feedback',
-          traceId: 'trace-null-feedback',
+          traceId,
           feedback: null,
         },
       });
@@ -241,6 +250,172 @@ describe('Feedback Integration', () => {
 
       await new Promise(resolve => setTimeout(resolve, 100));
 
+      expect(mockScore).not.toHaveBeenCalled();
+
+      socket.disconnect();
+      server.close();
+    });
+  });
+
+  describe('Traces not returned on the connection', () => {
+    test('feedback for a trace no run on this connection returned is dropped', async () => {
+      const port = 9108;
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({
+        port,
+        agents: { test: createTestAgent() },
+        defaultAgent: 'test',
+        plugins: [feedbackPlugin],
+      });
+      cleanup.trackServer(server);
+
+      const socket = await cleanup.createTestClient(port);
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-invented', traceId: 'trace-invented', feedback: 'upvote' },
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockScore).not.toHaveBeenCalled();
+
+      socket.disconnect();
+      server.close();
+    });
+
+    test('another connection cannot rate a trace returned on the first connection', async () => {
+      const port = 9109;
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({
+        port,
+        agents: { test: createTestAgent() },
+        defaultAgent: 'test',
+        plugins: [feedbackPlugin],
+      });
+      cleanup.trackServer(server);
+
+      const first = await cleanup.createTestClient(port);
+      const traceId = await runOnce(first);
+
+      const second = await cleanup.createTestClient(port);
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      second.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-from-second', traceId, feedback: 'downvote' },
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockScore).not.toHaveBeenCalled();
+
+      first.disconnect();
+      second.disconnect();
+      server.close();
+    });
+
+    test('matches the trace ID the server returned, not the runId the client sent', async () => {
+      const port = 9111;
+
+      // With tracing on, RUN_FINISHED carries the Langfuse trace ID instead of the request's runId.
+      const tracedAgent: Agent = {
+        getName: () => 'traced',
+        run: async (input, events) => {
+          events.emit({ type: EventType.RUN_STARTED, threadId: input.session.threadId, runId: input.runId });
+          events.emit({ type: EventType.RUN_FINISHED, threadId: input.session.threadId, runId: `trace-for-${input.runId}` });
+          return { success: true, conversationHistory: [] };
+        },
+      };
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({
+        port,
+        agents: { traced: tracedAgent },
+        defaultAgent: 'traced',
+        plugins: [feedbackPlugin],
+      });
+      cleanup.trackServer(server);
+
+      const socket = await cleanup.createTestClient(port);
+      const eventsPromise = collectEventsUntil(socket, EventType.RUN_FINISHED);
+      sendRunAgent(socket, { prompt: 'Hello' });
+      const events = await eventsPromise;
+      const requestRunId = (events.find(e => e.type === EventType.RUN_STARTED) as { runId: string }).runId;
+      const traceId = (events.find(e => e.type === EventType.RUN_FINISHED) as { runId: string }).runId;
+      expect(traceId).toBe(`trace-for-${requestRunId}`);
+
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-request-run-id', traceId: requestRunId, feedback: 'downvote' },
+      });
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-trace-id', traceId, feedback: 'upvote' },
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockScore).toHaveBeenCalledTimes(1);
+      expect(mockScore).toHaveBeenCalledWith({
+        traceId,
+        name: 'user-feedback',
+        value: 1,
+        id: 'msg-trace-id-user-feedback',
+      });
+
+      socket.disconnect();
+      server.close();
+    });
+
+    test('a run refused by beforeRunAgent gives no trace to rate', async () => {
+      const port = 9110;
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({
+        port,
+        agents: { test: createTestAgent() },
+        defaultAgent: 'test',
+        plugins: [
+          feedbackPlugin,
+          {
+            getName: () => 'refuse-all',
+            registerHandlers: () => {},
+            beforeRunAgent: async () => ({ abort: true as const, message: 'Unauthorized' }),
+          },
+        ],
+      });
+      cleanup.trackServer(server);
+
+      const socket = await cleanup.createTestClient(port);
+      const refusedRunId = 'run-refused-by-hook';
+      const eventsPromise = collectEventsUntil(socket, EventType.RUN_ERROR);
+      socket.emit('message', {
+        type: 'run_agent',
+        data: {
+          threadId: 'thread-refused',
+          runId: refusedRunId,
+          messages: [{ id: 'msg-user', role: 'user', content: 'Hello' }],
+          tools: [],
+          state: null,
+          context: [],
+          forwardedProps: {},
+        },
+      });
+      const events = await eventsPromise;
+
+      // Rate the refused run's own runId: the only ID the client could know for it.
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-refused', traceId: refusedRunId, feedback: 'upvote' },
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(events.some(e => e.type === EventType.RUN_FINISHED)).toBe(false);
       expect(mockScore).not.toHaveBeenCalled();
 
       socket.disconnect();
@@ -297,14 +472,14 @@ describe('Feedback Integration', () => {
       cleanup.trackServer(server);
 
       const socket = await cleanup.createTestClient(port);
-      await new Promise(resolve => setTimeout(resolve, 100));
+      const traceId = await runOnce(socket);
 
       // First feedback: thumbs up
       socket.emit('message', {
         type: 'message_feedback',
         data: {
           messageId: 'msg-update-test',
-          traceId: 'trace-update-test',
+          traceId,
           feedback: 'upvote',
         },
       });
@@ -316,7 +491,7 @@ describe('Feedback Integration', () => {
         type: 'message_feedback',
         data: {
           messageId: 'msg-update-test',
-          traceId: 'trace-update-test',
+          traceId,
           feedback: 'downvote',
         },
       });
