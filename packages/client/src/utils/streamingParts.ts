@@ -19,10 +19,13 @@ export function getTextFromStreamingParts(parts: ChatStreamingPart[]): string {
     .join('\n\n');
 }
 
-/** The reasoning so far, in the shape a persisted turn carries it. */
+/**
+ * The reasoning so far, in the shape a persisted turn carries it. A block with
+ * no text, or only whitespace, is left out as `getTurnParts` leaves it out.
+ */
 export function getReasoningPartsFromStreamingParts(parts: ChatStreamingPart[]): ReasoningPart[] {
   return parts.flatMap((part) =>
-    part.kind === 'reasoning' && part.text ? [{ text: part.text }] : [],
+    part.kind === 'reasoning' && part.text.trim() ? [{ text: part.text }] : [],
   );
 }
 

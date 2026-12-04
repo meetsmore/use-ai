@@ -45,6 +45,54 @@ describe('getTurnParts', () => {
     ]);
   });
 
+  it('skips reasoning stored without text (kept only for its encrypted value)', () => {
+    const turn: PersistedMessage[] = [
+      {
+        id: 'a1', role: 'assistant', content: 'It is noon.', createdAt: at,
+        reasoningParts: [{ text: '', encryptedValue: '{}' }, { text: '\n\n' }, { text: 'Need the time.' }],
+      },
+    ];
+
+    expect(getTurnParts(turn)).toEqual([
+      { kind: 'reasoning', text: 'Need the time.' },
+      { kind: 'text', text: 'It is noon.', messageId: 'a1' },
+    ]);
+  });
+
+  it('skips empty reasoning in any step and keeps the order of the rest', () => {
+    const turn: PersistedMessage[] = [
+      {
+        id: 'a1', role: 'assistant', content: '', createdAt: at,
+        reasoningParts: [{ text: '', encryptedValue: '{}' }],
+        toolCalls: [call('tc1', 'getTime', '{}')],
+      },
+      { id: 't1', role: 'tool', content: '{"time":"noon"}', toolCallId: 'tc1', createdAt: at },
+      {
+        id: 'a2', role: 'assistant', content: 'Adding.', createdAt: at,
+        reasoningParts: [{ text: 'Now the sum.' }, { text: ' ', encryptedValue: '{}' }],
+        toolCalls: [call('tc2', 'add', '{}')],
+      },
+      { id: 't2', role: 'tool', content: '{"sum":3}', toolCallId: 'tc2', createdAt: at },
+      { id: 'a3', role: 'assistant', content: 'It is noon.', createdAt: at, reasoningParts: [{ text: '' }] },
+    ];
+
+    expect(getTurnParts(turn).map(part => part.kind === 'tool_call' ? part.toolCallId : `${part.kind}:${part.text}`)).toEqual([
+      'tc1',
+      'reasoning:Now the sum.',
+      'text:Adding.',
+      'tc2',
+      'text:It is noon.',
+    ]);
+  });
+
+  it('gives no reasoning part for a turn whose reasoning is all empty', () => {
+    const turn: PersistedMessage[] = [
+      { id: 'a1', role: 'assistant', content: 'It is noon.', createdAt: at, reasoningParts: [{ text: '' }, { text: '\n\n' }, { text: ' \t' }] },
+    ];
+
+    expect(getTurnParts(turn)).toEqual([{ kind: 'text', text: 'It is noon.', messageId: 'a1' }]);
+  });
+
   it('reads a saved result without content (chats saved before null was recorded) as an empty result', () => {
     const turn = [
       { id: 'a1', role: 'assistant', content: '', createdAt: at, toolCalls: [call('tc1', 'logout', '{}')] },

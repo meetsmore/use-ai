@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useServerEvents } from './useServerEvents';
 import { defaultStrings } from '../theme/strings';
 import { EventType } from '../types';
+import { hasStreamedAnswerContent } from '../utils/streamingParts';
 import type { UseToolSystemReturn } from './useToolSystem';
 import type { UseAIClient } from '../client';
 
@@ -79,6 +80,47 @@ describe('useServerEvents — streaming parts', () => {
       { kind: 'reasoning', text: 'First I check the time.' },
       { kind: 'reasoning', text: 'Then I add the numbers.' },
     ]);
+  });
+
+  // A provider can return a reasoning block with only an encrypted value.
+  // getTurnParts leaves it out of the saved turn, so a slot that draws both
+  // must not get a part here that disappears when the run is saved.
+  it('leaves out a reasoning block that has no text', async () => {
+    const { result, client } = setup();
+
+    await act(async () => {
+      await result.current.handleServerEvent(client, { type: EventType.RUN_STARTED, threadId: 't', runId: 'run-1' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_START, messageId: 'r1' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_END, messageId: 'r1' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_START, messageId: 'r2' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'r2', delta: '\n\n' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_END, messageId: 'r2' });
+      await result.current.handleServerEvent(client, { type: EventType.TEXT_MESSAGE_START, messageId: 'm1' });
+      await result.current.handleServerEvent(client, { type: EventType.TEXT_MESSAGE_CONTENT, messageId: 'm1', delta: 'It is noon.' });
+    });
+
+    expect(result.current.streamingParts).toEqual([
+      { kind: 'text', text: 'It is noon.', messageId: 'm1' },
+    ]);
+  });
+
+  // The chat panel swaps the pending indicator for the answer bubble once the
+  // answer has content. Whitespace reasoning is nothing to show, so a bubble
+  // drawn for it would be empty.
+  it('keeps the pending indicator while the only reasoning so far is whitespace', async () => {
+    const { result, client } = setup();
+
+    await act(async () => {
+      await result.current.handleServerEvent(client, { type: EventType.RUN_STARTED, threadId: 't', runId: 'run-1' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_START, messageId: 'r1' });
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'r1', delta: '\n\n' });
+    });
+    expect(hasStreamedAnswerContent(result.current.streamingParts)).toBe(false);
+
+    await act(async () => {
+      await result.current.handleServerEvent(client, { type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'r1', delta: 'Need the time.' });
+    });
+    expect(hasStreamedAnswerContent(result.current.streamingParts)).toBe(true);
   });
 
   it('interleaves reasoning, tool calls and text in the order they arrived', async () => {

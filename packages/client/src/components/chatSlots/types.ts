@@ -86,6 +86,7 @@ export interface ChatMessageSlotProps extends ChatSlotProps {
    * streaming counterpart of `sourceMessages`, so a slot can render a run the
    * same way while it happens and after it is persisted, and it is the only
    * place the streamed answer is available. Empty unless `streaming` is true.
+   * A reasoning block has no part until it has text other than whitespace.
    *
    * `getTextFromStreamingParts` and `getReasoningPartsFromStreamingParts`
    * flatten it the way a persisted turn is flattened, for a slot that wants one
