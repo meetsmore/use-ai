@@ -49,6 +49,7 @@ export function getToolCallStatus(result: string): Extract<ChatToolCallStatus, '
  * slot can draw a turn the same way while it streams (`streamingParts`) and
  * after it is saved (`sourceMessages`). Each step contributes its reasoning,
  * then its text, then its tool calls, the order the model produces them in.
+ * A reasoning block with no text, or only whitespace, is skipped.
  * A tool call takes its result from the turn's `tool` message; one with no
  * result never returned, so it reads as `aborted`.
  *
@@ -76,6 +77,8 @@ export function getTurnParts(sourceMessages: PersistedMessage[]): ChatStreamingP
   for (const message of sourceMessages) {
     if (message.role !== 'assistant') continue;
     for (const reasoning of message.reasoningParts ?? []) {
+      // A block stored only for its encrypted value has no text to show.
+      if (!reasoning.text.trim()) continue;
       parts.push({ kind: 'reasoning', text: reasoning.text });
     }
     const text = getTextFromContent(message.content);

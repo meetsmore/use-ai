@@ -8,7 +8,13 @@
  * Keywords:
  *   "long reasoning"       → long reasoning block + text
  *   "multi-step reasoning" → reasoning + tool call + reasoning + text
+ *   "empty reasoning"      → reasoning block with a signature but no text, then text
+ *   "blank reasoning"      → reasoning block whose text is only line breaks, then text
  *   anything else          → short reasoning + text (default)
+ *
+ * With "multi-step reasoning":
+ *   "empty reasoning"       → no step's reasoning block has text
+ *   "empty first reasoning" → only the first step's reasoning block has no text
  *
  * Replies:
  *   "count from N to M"                   → the numbers N to M, one per line
@@ -117,7 +123,7 @@ function makeStreamResponse(chunks: unknown[], content?: unknown, chunkDelayInMs
 
 // --- Message classification ---
 
-type ResponseType = 'reasoning-simple' | 'reasoning-long' | 'multi-step';
+type ResponseType = 'reasoning-simple' | 'reasoning-long' | 'reasoning-empty' | 'reasoning-blank' | 'multi-step';
 
 type PromptMessage = { role: string; content: unknown };
 
@@ -150,7 +156,17 @@ function classifyMessages(params: Record<string, unknown>): ResponseType {
   const text = lastUserText(params).toLowerCase();
   if (text.includes('multi-step reasoning')) return 'multi-step';
   if (text.includes('long reasoning')) return 'reasoning-long';
+  if (text.includes('empty reasoning')) return 'reasoning-empty';
+  if (text.includes('blank reasoning')) return 'reasoning-blank';
   return 'reasoning-simple';
+}
+
+/** The reasoning of a multi-step reply's `step` (1-based): `text`, or '' when the prompt asks for it empty. */
+function multiStepReasoning(params: Record<string, unknown>, step: number, text: string): string {
+  const prompt = lastUserText(params).toLowerCase();
+  if (prompt.includes('empty reasoning')) return '';
+  if (prompt.includes('empty first reasoning') && step === 1) return '';
+  return text;
 }
 
 /** The reply to `text`, built from the request it makes. `previous` is the chat's previous reply. */
@@ -171,7 +187,7 @@ function answerFor(text: string, previous: string): string {
     const words = previous.split(/\s+/).filter(Boolean);
     return words.length > 0 ? words[words.length - 1] : 'There is no previous answer in this chat.';
   }
-  return `Mock reply to "${text}". Try "long reasoning" or "multi-step reasoning" for other patterns.`;
+  return `Mock reply to "${text}". Try "long reasoning", "multi-step reasoning", "empty reasoning" or "blank reasoning" for other patterns.`;
 }
 
 /** Reasoning that quotes the prompt; the long form adds one line per word of it. */
@@ -194,7 +210,12 @@ function reasoningFor(text: string, long: boolean): string {
  * Keyword detection (case-insensitive, in user message):
  * - `"long reasoning"` → long reasoning block + text
  * - `"multi-step reasoning"` → reasoning + tool call + reasoning + text
+ * - `"empty reasoning"` → reasoning block with a signature but no text, then text
+ * - `"blank reasoning"` → reasoning block whose text is only line breaks, then text
  * - anything else → short reasoning + text (default)
+ *
+ * `"multi-step reasoning"` can be combined with `"empty reasoning"` (no step's block has text)
+ * or `"empty first reasoning"` (only the first step's block has no text).
  */
 export function createMockReasoningModel(options: { chunkDelayInMs?: number } = {}): MockLanguageModelV3 {
   const { chunkDelayInMs = CHUNK_DELAY_MS } = options;
@@ -215,7 +236,7 @@ export function createMockReasoningModel(options: { chunkDelayInMs?: number } = 
         // Step 1: reasoning + text + tool call (getServerTime)
         return makeStreamResponse(
           [
-            ...reasoningChunks(REASONING_STEP_1, MOCK_SIGNATURE),
+            ...reasoningChunks(multiStepReasoning(p, 1, REASONING_STEP_1), MOCK_SIGNATURE),
             ...textChunks('Let me check the current server time first.'),
             ...toolCallChunks('tc-ms-1', 'getServerTime', {}),
             finishChunk('tool-calls'),
@@ -231,7 +252,7 @@ export function createMockReasoningModel(options: { chunkDelayInMs?: number } = 
         // Step 2: reasoning + text + tool call (addNumbers)
         return makeStreamResponse(
           [
-            ...reasoningChunks(REASONING_STEP_2, MOCK_SIGNATURE),
+            ...reasoningChunks(multiStepReasoning(p, 2, REASONING_STEP_2), MOCK_SIGNATURE),
             ...textChunks('Now let me add those numbers for you.'),
             ...toolCallChunks('tc-ms-2', 'addNumbers', { a: 42, b: 58 }),
             finishChunk('tool-calls'),
@@ -245,15 +266,20 @@ export function createMockReasoningModel(options: { chunkDelayInMs?: number } = 
       }
       // Step 3: reasoning + final text
       return makeStreamResponse([
-        ...reasoningChunks(REASONING_STEP_3, MOCK_SIGNATURE),
+        ...reasoningChunks(multiStepReasoning(p, 3, REASONING_STEP_3), MOCK_SIGNATURE),
         ...textChunks('Here are the results: the current server time has been retrieved, and 42 + 58 = 100.'),
         finishChunk(),
       ], undefined, chunkDelayInMs);
     }
 
     const text = lastUserText(p);
+    // A provider can return a reasoning block that carries only its signature
+    // (the thinking itself is withheld). No delta is streamed for it.
+    const reasoning = responseType === 'reasoning-empty' ? ''
+      : responseType === 'reasoning-blank' ? '\n\n'
+      : reasoningFor(text, responseType === 'reasoning-long');
     return makeStreamResponse([
-      ...reasoningChunks(reasoningFor(text, responseType === 'reasoning-long'), MOCK_SIGNATURE),
+      ...reasoningChunks(reasoning, MOCK_SIGNATURE),
       ...textChunks(answerFor(text, previousAssistantText(p))),
       finishChunk(),
     ], undefined, chunkDelayInMs);

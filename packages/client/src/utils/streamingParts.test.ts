@@ -69,6 +69,14 @@ describe('getReasoningPartsFromStreamingParts', () => {
   it('skips a step that has not received any reasoning yet', () => {
     expect(getReasoningPartsFromStreamingParts([{ kind: 'reasoning', text: '' }])).toEqual([]);
   });
+
+  it('skips reasoning that is only whitespace, and keeps the text of the others unchanged', () => {
+    expect(getReasoningPartsFromStreamingParts([
+      { kind: 'reasoning', text: '\n\n' },
+      { kind: 'reasoning', text: 'Need the time.\n\n' },
+      { kind: 'reasoning', text: ' ' },
+    ])).toEqual([{ text: 'Need the time.\n\n' }]);
+  });
 });
 
 describe('hasStreamedAnswerContent', () => {
