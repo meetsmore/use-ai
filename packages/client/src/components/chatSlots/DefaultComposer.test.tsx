@@ -117,6 +117,21 @@ describe('DefaultComposer buttons', () => {
   });
 });
 
+describe('DefaultComposer file error', () => {
+    test('marks a refused file, with the text on the error background', () => {
+    const theme = { ...defaultTheme, dangerColor: 'rgb(3, 3, 3)', errorBackground: 'rgb(4, 4, 4)' };
+    const { getByTestId } = render(
+      <ThemeContext.Provider value={theme}>
+        <DefaultComposer {...composerProps} fileError="Not accepted" />
+      </ThemeContext.Provider>
+    );
+
+    expect(getByTestId('chat-input').parentElement!.style.border).toContain('rgb(3, 3, 3)');
+    // errorTextColor is chosen to be read on errorBackground, not on the panel.
+    expect(getByTestId('file-error').style.background).toBe('rgb(4, 4, 4)');
+  });
+});
+
 describe('DefaultComposer placeholder', () => {
   test('a text passed by an app that wraps the composer stays during a run', () => {
     const { getByTestId } = render(
