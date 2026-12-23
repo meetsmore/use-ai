@@ -1,0 +1,29 @@
+bun.lock
+  s_7aca0e431fd2e2::t_a07ec31a4d9fa3 87
+packages/client/package.json
+  s_7aca0e431fd2e2::t_cace86f926d7a9 49
+packages/client/src/components/MarkdownContent.tsx
+  s_7aca0e431fd2e2::t_47d67b0313d5da 4-5
+packages/client/src/components/StreamingCursor.test.tsx
+  s_7aca0e431fd2e2::t_a0074c077fc6c7 39
+packages/client/src/components/StreamingCursor.tsx
+  s_7aca0e431fd2e2::t_e6e7ec6dbadb1a 3
+packages/client/src/components/rehypeStreamingCursor.ts
+  s_7aca0e431fd2e2::t_c1cb228e1414c1 1-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8a26ee84fb48b0c113ceb9f8fffccb1b1f4f5d10",
+  "prompts": {},
+  "sessions": {
+    "s_7aca0e431fd2e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2c3-3ddd-7ed1-9e06-ea77064374d9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
