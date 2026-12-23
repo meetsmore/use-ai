@@ -1,0 +1,33 @@
+packages/client/src/components/CopyButton.tsx
+  s_d05040081743e8::t_49082ef2417b4d 1-74
+packages/client/src/theme/strings.ts
+  s_d05040081743e8::t_49082ef2417b4d 128-135
+README.md
+  s_d05040081743e8::t_49082ef2417b4d 927,1088
+packages/client/src/components/chatRenderers.tsx
+  s_d05040081743e8::t_49082ef2417b4d 25-26
+packages/client/src/components/MarkdownContent.tsx
+  s_d05040081743e8::t_49082ef2417b4d 5,7,29-30,32-34,38,45-96,138,146-149,177-179
+packages/client/src/theme/theme.ts
+  s_d05040081743e8::t_49082ef2417b4d 21-22
+packages/client/src/components/CopyButton.test.tsx
+  s_d05040081743e8::t_562ce7ed657bc5 1-72
+packages/client/src/components/MarkdownContent.codeBlock.test.tsx
+  s_d05040081743e8::t_562ce7ed657bc5 1-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "88ccfc333275ae501b27d93a9c0dcbed1ea23450",
+  "prompts": {},
+  "sessions": {
+    "s_d05040081743e8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f13cb8b-f97d-421c-8a7a-16bde0dea5bb",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
