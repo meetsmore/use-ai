@@ -847,6 +847,10 @@ Available slots are `Header`, `EmptyState`, `Message`, `PendingIndicator`,
 `Composer`, `ToolApproval`, and `Disclaimer`. Provider-level `chatComponents` apply to all
 chat instances. A specific `<UseAIChat components={...} />` takes precedence.
 
+The built-in `Composer` shows what the chat is doing (`Thinking...`, or the title of the running
+tool) in a line above the input. A replaced `Composer` gets the same text as `status`, which is
+`null` while no reply is in progress.
+
 **Migrating a `CustomChat` from 1.17:** `ChatPanelProps` no longer carries
 `streamingText` and `streamingReasoning`, and `ReasoningProps` no longer carries
 `streamingText`. The in-flight answer now arrives as `streamingParts`, the

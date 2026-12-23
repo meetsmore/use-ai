@@ -1,0 +1,121 @@
+import React from 'react';
+import { describe, test, expect, mock } from 'bun:test';
+import { render } from '@testing-library/react';
+import { UseAIChatPanel } from '../UseAIChatPanel';
+import { ThemeContext, defaultTheme } from '../../theme';
+import { DefaultComposer } from './DefaultComposer';
+import type { ChatComposerSlotProps } from './types';
+
+function panel(props: Partial<React.ComponentProps<typeof UseAIChatPanel>> = {}) {
+  return (
+    <UseAIChatPanel onSendMessage={mock(() => {})} messages={[]} loading={false} connected {...props} />
+  );
+}
+
+describe('DefaultComposer status line', () => {
+  test('is absent while nothing is in progress', () => {
+    const { queryByTestId, getByTestId } = render(panel());
+
+    expect(queryByTestId('chat-status')).toBeNull();
+    expect(getByTestId('chat-input')).toHaveAttribute('placeholder', 'Type a message...');
+  });
+
+  test('shows the thinking text, and the input keeps its own placeholder', () => {
+    const { getByTestId } = render(panel({ loading: true }));
+
+    expect(getByTestId('chat-status')).toHaveTextContent('Thinking...');
+    expect(getByTestId('chat-input')).toHaveAttribute('placeholder', 'Type a message...');
+  });
+
+  test('shows the title of the running tool', () => {
+    const { getByTestId } = render(
+      panel({ loading: true, executingTool: { toolCallId: 'tool-1', name: 'search', displayText: 'Searching' } })
+    );
+
+    expect(getByTestId('chat-status')).toHaveTextContent('Searching...');
+  });
+
+  test('says that another chat is busy when the run is not from this chat', () => {
+    const { getByTestId } = render(panel({ loading: true, loadingInCurrentChat: false }));
+
+    expect(getByTestId('chat-status')).toHaveTextContent('A reply is in progress in another chat...');
+  });
+
+  test('is absent while disconnected, where the placeholder says so', () => {
+    const { queryByTestId, getByTestId } = render(panel({ loading: true, connected: false }));
+
+    expect(queryByTestId('chat-status')).toBeNull();
+    expect(getByTestId('chat-input')).toHaveAttribute('placeholder', 'Connecting...');
+  });
+
+  test('a replaced Composer gets the status, and still finds it in the placeholder', () => {
+    const Composer = ({ status, placeholder }: ChatComposerSlotProps) => (
+      <div data-testid="custom-composer" data-status={String(status)} data-placeholder={placeholder} />
+    );
+    const { getByTestId, rerender } = render(panel({ loading: true, components: { Composer } }));
+
+    expect(getByTestId('custom-composer')).toHaveAttribute('data-status', 'Thinking...');
+    expect(getByTestId('custom-composer')).toHaveAttribute('data-placeholder', 'Thinking...');
+
+    rerender(panel({ components: { Composer } }));
+    expect(getByTestId('custom-composer')).toHaveAttribute('data-status', 'null');
+    expect(getByTestId('custom-composer')).toHaveAttribute('data-placeholder', 'Type a message...');
+  });
+});
+
+describe('DefaultComposer buttons', () => {
+  test('send and stop take one place and use the flat theme colors', () => {
+    const theme = { ...defaultTheme, stopButtonBackground: 'rgb(1, 2, 3)' };
+    const withTheme = (loading: boolean) => (
+      <ThemeContext.Provider value={theme}>{panel({ loading, onAbort: mock(() => {}) })}</ThemeContext.Provider>
+    );
+    const { getByTestId, queryByTestId, rerender } = render(withTheme(false));
+
+    expect(getByTestId('chat-send-button')).toBeDisabled();
+    expect(queryByTestId('chat-stop-button')).toBeNull();
+
+    rerender(withTheme(true));
+    const stop = getByTestId('chat-stop-button');
+    expect(queryByTestId('chat-send-button')).toBeNull();
+    expect(stop.style.background).toContain('rgb(1, 2, 3)');
+    expect(stop.style.width).toBe('28px');
+    expect(stop.style.borderRadius).toBe('4px');
+  });
+});
+
+describe('DefaultComposer command autocomplete', () => {
+  // The list opens above the input, outside the box it is positioned against.
+  test('is not clipped by the box around the input', () => {
+    const list = <div data-testid="command-list" style={{ position: 'absolute', bottom: '100%' }} />;
+    const { getByTestId } = render(
+      <DefaultComposer
+        input="/"
+        connected
+        loading={false}
+        placeholder=""
+        status={null}
+        canSend
+        canAbort={false}
+        attachments={[]}
+        fileUploadEnabled={false}
+        fileError={null}
+        pendingApprovals={[]}
+        onInputChange={() => {}}
+        onSend={() => {}}
+        onOpenFilePicker={() => {}}
+        onRemoveAttachment={() => {}}
+        onAddFiles={() => {}}
+        submitMode="enter"
+        attachmentProcessing={new Map()}
+        disclaimerVisible={false}
+        slashCommands={{ isOpen: true, onKeyDown: () => false, list }}
+      >
+        {null}
+      </DefaultComposer>
+    );
+
+    const box = getByTestId('command-list').parentElement!;
+    expect(box.style.position).toBe('relative');
+    expect(box.style.overflow).not.toBe('hidden');
+  });
+});

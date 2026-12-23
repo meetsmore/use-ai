@@ -230,15 +230,15 @@ async function expectDisplayed(page: Page, userTexts: string[], assistantCount: 
 
 /**
  * While a run is in flight, the displayed chat shows neither the pending bubble nor the
- * "Thinking..." placeholder. Sampled once, together with the stop button that proves the run is
+ * "Thinking..." status. Sampled once, together with the stop button that proves the run is
  * still in flight; fails as inconclusive when it is not.
  */
 async function expectNoPendingRun(page: Page): Promise<void> {
   if (!(await page.getByTestId('chat-stop-button').isVisible())) {
     throw new Error('inconclusive: no run in flight to check against');
   }
-  const placeholder = await page.getByTestId('chat-input').getAttribute('placeholder');
-  if (placeholder?.includes('Thinking')) throw new Error(`placeholder is "${placeholder}"`);
+  const status = await page.getByTestId('chat-status').textContent();
+  if (status?.includes('Thinking')) throw new Error(`status is "${status}"`);
   const bubbles = await page.locator('.dots').count();
   if (bubbles > 0) throw new Error(`${bubbles} pending bubble(s) visible`);
 }
