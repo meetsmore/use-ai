@@ -118,6 +118,42 @@ describe('UseAIChatPanel — sending during a run', () => {
     expect(composer.input).toBe('next');
   });
 
+  test('sends what the user confirmed: edits are ignored until then', async () => {
+    const panel = renderPanel();
+    await panel.type('next');
+    await panel.send();
+    await panel.type('next, half a sen');
+    await act(async () => { composer.onAddFiles([new File(['%PDF-1.4'], 'late.pdf', { type: 'application/pdf' })]); });
+    expect(composer.input).toBe('next');
+    expect(composer.attachments).toEqual([]);
+
+    await panel.update({ loading: false });
+    expect(panel.calls).toEqual(['abort', 'send next']);
+  });
+
+  test('the stop button calls off the send', async () => {
+    const panel = renderPanel();
+    await panel.type('next');
+    await panel.send();
+    await act(async () => { composer.onAbort!(); });
+    await panel.update({ loading: false });
+
+    expect(panel.calls).toEqual(['abort', 'abort']);
+    expect(composer.input).toBe('next');
+    expect(composer.canSend).toBe(true);
+  });
+
+  test('sends nothing while the attachments of the previous message are processed', async () => {
+    const panel = renderPanel({ fileProcessing: { status: 'processing' } });
+    await panel.type('next');
+    expect(composer.canSend).toBe(false);
+    await panel.send();
+    expect(panel.calls).toEqual([]);
+
+    await panel.update({ fileProcessing: null });
+    expect(composer.canSend).toBe(true);
+  });
+
   test('leaves a run of another chat alone', async () => {
     const panel = renderPanel({ loadingInCurrentChat: false });
     await panel.type('next');
@@ -142,7 +178,10 @@ describe('UseAIChatPanel — sending during a run', () => {
     await panel.type('next');
     expect(composer.canSend).toBe(false);
     await panel.send();
+    // The composer is hidden, so a dropped file would be attached out of sight.
+    await act(async () => { composer.onAddFiles([new File(['%PDF-1.4'], 'hidden.pdf', { type: 'application/pdf' })]); });
 
     expect(panel.calls).toEqual([]);
+    expect(composer.attachments).toEqual([]);
   });
 });

@@ -241,6 +241,13 @@ export interface ChatPanelProps {
   messages: PersistedMessage[];
   /** Whether the AI is currently processing */
   loading: boolean;
+  /**
+   * Whether the run in progress belongs to the chat on screen. Pass it on, with
+   * `currentChatId`, when rendering `UseAIChatPanel`: it stops only a run of that chat.
+   */
+  loadingInCurrentChat?: boolean;
+  /** Id of the chat on screen */
+  currentChatId?: string | null;
   /** Whether the client is connected to the server */
   connected: boolean;
   /** The in-flight answer split into ordered parts; empty between runs */
@@ -1043,6 +1050,8 @@ export function UseAIProvider({
         onAbort={abortRun}
         messages={messages}
         loading={serverEvents.loading}
+        loadingInCurrentChat={loadingInCurrentChat}
+        currentChatId={chatManagement.displayedChatId}
         connected={connected}
         streamingParts={effectiveStreamingParts}
         streamingMessageId={effectiveStreamingMessageId}

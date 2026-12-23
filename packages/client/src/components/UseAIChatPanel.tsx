@@ -239,7 +239,8 @@ export function UseAIChatPanel({
 
   const [input, setInput] = useState('');
   // Set while a send waits for the run it stopped to end. The message stays in the input until
-  // then, so nothing is lost when it cannot be sent after all.
+  // then, so it is still there when it cannot be sent after all. Edits are ignored meanwhile:
+  // what is sent is what the user confirmed.
   const [sendAfterStop, setSendAfterStop] = useState<{ chatId: string | null | undefined } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [displayedSuggestions, setDisplayedSuggestions] = useState<string[]>([]);
@@ -262,6 +263,7 @@ export function UseAIChatPanel({
   } = useFileUpload({
     getCurrentChat: onGetChat ?? (async () => null),
     config: fileUploadConfig,
+    disabled: !!sendAfterStop || pendingApprovals.length > 0,
     resetDependency: currentChatId,
   });
 
@@ -291,8 +293,10 @@ export function UseAIChatPanel({
   }, [messages.length, suggestions]);
 
   // A run of the chat on screen can be stopped to send the next message. A run of another chat
-  // is left alone.
-  const canStopToSend = loadingInCurrentChat && !!onAbort && !sendAfterStop;
+  // is left alone. While the attachments of the previous message are processed there is no run
+  // to stop yet, and the wait for one could be long.
+  const processingFiles = fileProcessing?.status === 'processing';
+  const canStopToSend = loadingInCurrentChat && !!onAbort && !sendAfterStop && !processingFiles;
   const canSend = !!(
     connected &&
     (!loading || canStopToSend) &&
@@ -327,7 +331,14 @@ export function UseAIChatPanel({
     if (!chatChanged && canSend) sendInput();
   }, [sendAfterStop, loading, currentChatId]);
 
+  // The stop button also calls off a send that waits for the run to end.
+  const handleAbort = onAbort && (() => {
+    setSendAfterStop(null);
+    onAbort();
+  });
+
   const handleInputValueChange = (value: string) => {
+    if (sendAfterStop) return;
     setInput(value);
     slashCommands.handleInputChange(value);
   };
@@ -502,9 +513,11 @@ export function UseAIChatPanel({
           pendingApprovals,
           onInputChange: handleInputValueChange,
           onSend: handleSend,
-          onAbort,
+          onAbort: handleAbort,
           onOpenFilePicker: openFilePicker,
-          onRemoveAttachment: removeAttachment,
+          onRemoveAttachment: (attachmentId) => {
+            if (!sendAfterStop) removeAttachment(attachmentId);
+          },
           onAddFiles: handleFiles,
           submitMode,
           attachmentProcessing: fileProcessingState,

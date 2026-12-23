@@ -117,7 +117,7 @@ test.describe('Send while an answer is in progress', () => {
     await expect(page.getByTestId('chat-message-assistant').last()).toContainText('DELTA', { timeout: 15000 });
   });
 
-  test('works while the attachments of the first message are still processed', async ({ page }) => {
+  test('while attachments are processed: the draft stays, and the stop button works', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'File Transformers', exact: true }).click();
     await pickMockAgent(page);
@@ -125,14 +125,20 @@ test.describe('Send while an answer is in progress', () => {
       name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4'),
     });
     await send(page, LONG_ANSWER);
-    await expect(page.getByTestId('chat-stop-button')).toBeVisible();
-    await send(page, 'Reply with the single word ECHO');
-    // It waits in the input until the first message is sent and stopped.
-    await expect(page.getByTestId('chat-input')).toHaveValue('Reply with the single word ECHO');
+    await expect(page.getByText('Processing file...')).toBeVisible();
 
-    await expect(page.getByTestId('chat-message-assistant').last()).toContainText('ECHO', { timeout: 20000 });
+    // There is no answer to stop yet, so Enter does nothing.
+    const next = 'Reply with the single word ECHO';
+    await send(page, next);
+    await expect(page.getByTestId('chat-input')).toHaveValue(next);
+
+    await page.getByTestId('chat-stop-button').click();
+    await expect(page.getByText(STOPPED)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('chat-message-assistant')).toHaveCount(0);
+
+    await page.getByTestId('chat-input').press('Enter');
+    await expect(page.getByTestId('chat-message-assistant').last()).toContainText('ECHO', { timeout: 15000 });
     await expect(page.getByTestId('chat-message-user')).toHaveCount(2);
-    await expect(page.getByTestId('chat-input')).toHaveValue('');
   });
 
   test('a run of another chat is not stopped', async ({ page }) => {

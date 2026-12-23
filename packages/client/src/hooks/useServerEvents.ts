@@ -460,7 +460,9 @@ export function useServerEvents({
       } else {
         console.error('[ServerEvents] Run error:', errorCode);
         const userMessage = strs.errors[errorCode] || errorEvent.message || strs.errors[ErrorCode.UNKNOWN_ERROR];
-        saveAIResponseRef.current(userMessage, 'error');
+        // Awaited like the other endings: `loading` turns false below, and the next message must
+        // not be saved into the chat at the same time.
+        await saveAIResponseRef.current(userMessage, 'error');
       }
 
       resetRunUiState();
