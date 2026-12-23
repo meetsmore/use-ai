@@ -33,8 +33,8 @@ export function DefaultHeader({
   const [busy, setBusy] = useState(false);
 
   /**
-   * Runs one chat action at a time. Opening, creating and deleting a chat can each wait for the
-   * repository, and a second action started meanwhile would be mixed up with the first.
+   * Runs one chat action at a time. Listing, opening, creating and deleting chats can each wait
+   * for the repository, and a second action started meanwhile would be mixed up with the first.
    */
   const runExclusive = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -55,8 +55,10 @@ export function DefaultHeader({
     if (chatHistoryDropdown.isOpen) {
       chatHistoryDropdown.close();
     } else if (onListChats) {
-      setChatHistory(await onListChats());
-      chatHistoryDropdown.open();
+      await runExclusive(async () => {
+        setChatHistory(await onListChats());
+        chatHistoryDropdown.open();
+      });
     }
   };
 

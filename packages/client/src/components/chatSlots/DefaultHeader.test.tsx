@@ -153,6 +153,22 @@ describe('DefaultHeader', () => {
     expect(header.getByTestId('new-chat-button')).toBeEnabled();
   });
 
+  test('asks for the list once when the history button is clicked again before it opens', async () => {
+    let finishList = (_chats: ListedChat[]) => {};
+    const onListChats = mock(() => new Promise<ListedChat[]>((resolve) => { finishList = resolve; }));
+    const header = renderHeader({ onListChats });
+
+    fireEvent.click(header.getByTestId('chat-history-dropdown-button'));
+    fireEvent.click(header.getByTestId('chat-history-dropdown-button'));
+    fireEvent.click(header.getByTestId('new-chat-button'));
+    expect(onListChats).toHaveBeenCalledTimes(1);
+    expect(header.onNewChat).not.toHaveBeenCalled();
+
+    await act(async () => finishList([listed('open', 'Open chat', new Date())]));
+    expect(header.getByTestId('chat-history-menu')).toBeInTheDocument();
+    expect(header.getByTestId('chat-history-dropdown-button')).toBeEnabled();
+  });
+
   test('blocks every other action until the clicked chat is loaded', async () => {
     let finishLoad = () => {};
     const onLoadChat = mock((_chatId: string) => new Promise<void>((resolve) => { finishLoad = resolve; }));
