@@ -399,6 +399,12 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
     });
   });
 
+  function emitToolCall(toolCallId: string, end: Record<string, unknown> = {}) {
+    emitEvent({ type: 'TOOL_CALL_START', toolCallId, toolCallName: 'addTodo' });
+    emitEvent({ type: 'TOOL_CALL_ARGS', toolCallId, delta: '{}' });
+    emitEvent({ type: 'TOOL_CALL_END', toolCallId, ...end });
+  }
+
   describe('onToolResult()', () => {
     let consoleErrorSpy: ReturnType<typeof spyOn>;
     beforeEach(() => {
@@ -414,6 +420,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       client.onToolResult(() => { throw new Error('handler failed'); });
       client.onToolResult(second);
 
+      emitToolCall('toolu_1');
       client.sendToolResponse('toolu_1', { ok: true });
 
       expect(second).toHaveBeenCalledWith('toolu_1', '{"ok":true}');
@@ -427,10 +434,24 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       const handler = mock(() => {});
       client.onToolResult(handler);
 
+      emitToolCall('toolu_1');
       client.sendToolResponse('toolu_1', undefined);
 
       expect(handler).toHaveBeenCalledWith('toolu_1', 'null');
       expect(lastSent()).toMatchObject({ type: 'tool_result', data: { content: 'null' } });
+    });
+  });
+
+  describe('onToolCall()', () => {
+    test('leaves out a call the server refused', async () => {
+      await harness.open();
+      const handler = mock(() => {});
+      client.onToolCall(handler);
+
+      emitToolCall('toolu_1', { invalid: true });
+      emitToolCall('toolu_2');
+
+      expect(handler.mock.calls as unknown[][]).toEqual([['toolu_2', 'addTodo', {}]]);
     });
   });
 
@@ -557,6 +578,40 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       const messages = client.messages;
       const toolResults = messages.filter(m => m.role === 'tool');
       expect(toolResults).toHaveLength(1); // Only one, not duplicated
+    });
+
+    const toolResultIds = () => client.messages.flatMap(m => (m.role === 'tool' ? [m.toolCallId] : []));
+
+    test('a rejected ctx.requestApproval adds no result of its own', async () => {
+      await harness.open();
+      client.sendPrompt('Deploy');
+      emitEvent({ type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-1' });
+      emitToolCall('toolu_1');
+
+      // The server gives the approval an id that is not the id of a call.
+      client.sendToolApprovalResponse('toolu_1-approval-1', false, 'No');
+      emitEvent({ type: 'TOOL_CALL_RESULT', messageId: 'r1', toolCallId: 'toolu_1', content: '{"deployed":false}', role: 'tool' });
+      emitEvent({ type: 'STEP_FINISHED' });
+
+      expect(lastSent()).toMatchObject({ type: 'tool_approval_response', data: { approved: false } });
+      expect(toolResultIds()).toEqual(['toolu_1']);
+    });
+
+    test('a tool that outlives its run adds no result to the next run', async () => {
+      await harness.open();
+      client.sendPrompt('Hello');
+      emitEvent({ type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-1' });
+      emitToolCall('toolu_slow');
+
+      // The connection drops, and the next prompt starts a new run.
+      client.sendPrompt('Again');
+      emitEvent({ type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-2' });
+      emitToolCall('toolu_2');
+      client.sendToolResponse('toolu_slow', { ok: true });
+      client.sendToolResponse('toolu_2', { ok: true });
+      emitEvent({ type: 'STEP_FINISHED' });
+
+      expect(toolResultIds()).toEqual(['toolu_2']);
     });
 
     test('abortRun sends abort_run with the in-flight runId from sendPrompt', async () => {

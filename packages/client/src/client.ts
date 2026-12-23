@@ -9,9 +9,9 @@ import type {
   ToolCallStartEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
+  ToolCallEndExtensions,
   ToolCallResultEvent,
   UseAIClientMessage,
-  ToolResultMessage,
   ToolApprovalResponseMessage,
   AgentInfo,
   MultimodalContent,
@@ -251,7 +251,7 @@ export class UseAIClient {
       }
     } else if (event.type === EventType.TOOL_CALL_END) {
       // Tool call args complete - add to assistant message
-      const e = event as ToolCallEndEvent;
+      const e = event as ToolCallEndEvent & ToolCallEndExtensions;
       const toolCall = this.currentToolCalls.get(e.toolCallId);
       if (toolCall) {
         this._currentAssistantToolCalls.push({
@@ -262,6 +262,12 @@ export class UseAIClient {
             arguments: toolCall.args,
           },
         });
+      }
+      // The server refused the call, often because it does not know the tool yet.
+      // Nothing runs, so send the current tools now. The message has its own id:
+      // ids may not be unique across steps, so this one could answer a later call.
+      if (e.invalid) {
+        this.sendToolResultMessage(uuidv4(), JSON.stringify({ error: 'Not executed' }));
       }
     }
 
@@ -295,20 +301,14 @@ export class UseAIClient {
     // Handle server-side tool results (MCP tools, server tools).
     // The server emits TOOL_CALL_RESULT with the actual execution output so the
     // client can store it in conversation history instead of a placeholder.
-    // The server sends it for client-side tools too, but those already have
-    // their results tracked via sendToolResponse() (or, when the user rejected
-    // the call, sendToolApprovalResponse()), so we skip those to avoid
-    // duplicate entries. The tracked result is the one kept: for a rejection
-    // the server sends `{ error: true }` where the client records
-    // `{ rejected: true }`.
+    // The server sends it for client-side tools too. Most of those already have a
+    // result, from sendToolResponse() or, when the user rejected the call, from
+    // sendToolApprovalResponse(), and recordToolResult() keeps that one: for a
+    // rejection the server sends `{ error: true }` where the client records
+    // `{ rejected: true }`. A call the server refused has no result until now.
     else if (event.type === EventType.TOOL_CALL_RESULT) {
       const e = event as ToolCallResultEvent;
-      const alreadyTracked = this._pendingToolResults.some(
-        r => 'toolCallId' in r && r.toolCallId === e.toolCallId
-      );
-      if (!alreadyTracked) {
-        this.recordToolResult(this._pendingToolResults, e.toolCallId, e.content, e.messageId);
-      }
+      this.recordToolResult(this._pendingToolResults, e.toolCallId, e.content, e.messageId);
     }
 
     // Handle step completion - flush per-step messages if tool calls occurred
@@ -476,14 +476,26 @@ export class UseAIClient {
       this._state = state;
     }
 
-    const toolResultMessage: ToolResultMessage = {
+    const messageId = uuidv4();
+    // A tool that returns nothing (`() => { ... }`) is recorded as `null`:
+    // JSON.stringify(undefined) is undefined, which the history cannot read back.
+    const content = JSON.stringify(result ?? null);
+
+    // Collect tool result for deferred push at RUN_FINISHED (ensures correct
+    // API ordering: assistant(toolCalls) → tool results → assistant(text))
+    this.recordToolResult(this._pendingToolResults, toolCallId, content, messageId);
+    this.sendToolResultMessage(toolCallId, content, messageId);
+  }
+
+  /** Sends a `tool_result` message, with the current tools and state. */
+  private sendToolResultMessage(toolCallId: string, content: string, messageId: string = uuidv4()): void {
+    this.rememberRunTools();
+    this.send({
       type: 'tool_result',
       data: {
-        messageId: uuidv4(),
+        messageId,
         toolCallId,
-        // A tool that returns nothing (`() => { ... }`) is recorded as `null`:
-        // JSON.stringify(undefined) is undefined, which the history cannot read back.
-        content: JSON.stringify(result ?? null),
+        content,
         role: 'tool',
         // use-ai extension: include current tools and state for mid-run updates
         // (e.g., when navigation causes new components to mount)
@@ -492,14 +504,7 @@ export class UseAIClient {
           state: this._state,
         },
       },
-    };
-
-    // Collect tool result for deferred push at RUN_FINISHED (ensures correct
-    // API ordering: assistant(toolCalls) → tool results → assistant(text))
-    this.recordToolResult(this._pendingToolResults, toolCallId, toolResultMessage.data.content, toolResultMessage.data.messageId);
-
-    this.rememberRunTools();
-    this.send(toolResultMessage);
+    });
   }
 
   /**
@@ -758,8 +763,17 @@ export class UseAIClient {
    * Writes a tool call's result into the history being built (`target`) and
    * tells the `onToolResult` handlers. Every result the history keeps goes
    * through here, so the handlers see exactly what is saved.
+   *
+   * Only the first result of a call of the current step is recorded, because
+   * Anthropic refuses a history with a second one, or with a result of no call.
+   * Both can come: a server that does not send `TOOL_CALL_END.invalid` answers a
+   * call that this client then runs, and a rejected `ctx.requestApproval` has an
+   * id of its own.
    */
   private recordToolResult(target: Message[], toolCallId: string, content: string, id: string = uuidv4()): void {
+    const isCalled = this._currentAssistantToolCalls.some(call => call.id === toolCallId);
+    const isAnswered = this._pendingToolResults.some(r => 'toolCallId' in r && r.toolCallId === toolCallId);
+    if (!isCalled || isAnswered) return;
     target.push({ id, role: 'tool', content, toolCallId });
     for (const handler of this.toolResultHandlers) {
       // A throwing handler must not stop the caller: sendToolResponse records
@@ -775,6 +789,7 @@ export class UseAIClient {
   /**
    * Helper method to listen for tool call requests.
    * Aggregates TOOL_CALL_* events and calls handler with complete tool calls.
+   * A call the server refused (`TOOL_CALL_END` with `invalid`) is left out: it must not run.
    *
    * @param handler - Callback function to handle tool calls
    * @returns Cleanup function
@@ -782,9 +797,9 @@ export class UseAIClient {
   onToolCall(handler: ToolCallHandler): () => void {
     return this.onEvent('tool-call-handler', (event) => {
       if (event.type === EventType.TOOL_CALL_END) {
-        const e = event as ToolCallEndEvent;
+        const e = event as ToolCallEndEvent & ToolCallEndExtensions;
         const toolCall = this.currentToolCalls.get(e.toolCallId);
-        if (toolCall) {
+        if (toolCall && !e.invalid) {
           try {
             const args = JSON.parse(toolCall.args);
             handler(e.toolCallId, toolCall.name, args);

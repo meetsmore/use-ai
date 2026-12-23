@@ -31,6 +31,7 @@ import type {
   StepStartedEvent,
   StepFinishedEvent,
   ToolCallStartExtensions,
+  ToolCallEndExtensions,
   ReasoningStartEvent,
   ReasoningMessageStartEvent,
   ReasoningMessageContentEvent,
@@ -1307,11 +1308,14 @@ export class AISDKAgent implements Agent {
           toolCall.args = finalArgs;
         }
 
-        events.emit<ToolCallEndEvent>({
+        // AI SDK does not execute an invalid call, and answers it with a 'tool-error'.
+        const toolCallEndEvent: ToolCallEndEvent & ToolCallEndExtensions = {
           type: EventType.TOOL_CALL_END,
           toolCallId: chunk.toolCallId,
           timestamp: Date.now(),
-        });
+          ...(chunk.invalid ? { invalid: true } : {}),
+        };
+        events.emit(toolCallEndEvent);
 
         // Emit encrypted value for tool call signature (Gemini thoughtSignature).
         // This is emitted after TOOL_CALL_END, matching the pattern where

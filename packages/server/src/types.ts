@@ -249,6 +249,7 @@ export type {
   // use-ai extensions
   ToolAnnotations,
   ToolCallStartExtensions,
+  ToolCallEndExtensions,
   UseAIClientMessage,
   UseAIForwardedProps,
   // Tool approval types

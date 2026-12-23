@@ -39,6 +39,7 @@ export type {
   AGUIEvent,
   // use-ai extensions
   ToolCallStartExtensions,
+  ToolCallEndExtensions,
   UseAIClientMessage,
   FeedbackMessage,
   FeedbackValue,

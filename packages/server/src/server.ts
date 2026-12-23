@@ -24,6 +24,7 @@ import type { ClientConnection, ClientSession } from './agents/types';
 import type { UseAIServerPlugin, MessageHandler, BeforeRunAuthorizedInput } from './plugins/types';
 import { FeedbackPlugin } from './plugins/FeedbackPlugin';
 import { isRemoteTool, isServerTool } from './utils/toolFilters';
+import { dropUnexpectedToolResults } from './utils/dropUnexpectedToolResults';
 import { abortRun, RunAbortedByUser, RunAbortedByClientDisconnect } from './utils/abortReason';
 import { RemoteMcpToolsProvider, type RemoteToolDefinition } from './mcp';
 import type { ServerToolDefinition } from './tools/types';
@@ -661,8 +662,13 @@ export class UseAIServer {
       return '';
     };
 
+    const { messages: answeredMessages, dropped: droppedToolResults } = dropUnexpectedToolResults(messages);
+    if (droppedToolResults > 0) {
+      logger.warn('Dropped unexpected tool results from the client history', { runId, droppedToolResults });
+    }
+
     // Before resolving refs, so that urls from the trusted resolver are not filtered.
-    const { messages: safeMessages, dropped: droppedUrlParts } = dropRemoteUrlParts(messages);
+    const { messages: safeMessages, dropped: droppedUrlParts } = dropRemoteUrlParts(answeredMessages);
     if (droppedUrlParts > 0) {
       logger.warn('Dropped client-supplied attachment urls that would be fetched by the server', {
         runId,

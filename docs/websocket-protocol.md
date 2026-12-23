@@ -91,6 +91,8 @@ The client handles these event types:
 - `REASONING_MESSAGE_START`, `REASONING_MESSAGE_CONTENT`, `REASONING_MESSAGE_END`, `REASONING_ENCRYPTED_VALUE`
 - `TOOL_APPROVAL_REQUEST`, a `use-ai` extension
 
+`TOOL_CALL_END` can carry `invalid: true`, a `use-ai` extension. It means that the server refused the call, because it has no such tool in this step or because the arguments are not valid JSON. The server sends the error as `TOOL_CALL_RESULT`. The client does not run the tool. Instead, it sends a `tool_result` with a new `toolCallId`, which matches no call, so that the server gets the client's current tools and state. The server can start the next step before that message arrives. It then refuses the tool in that step too.
+
 See the [AG-UI protocol](https://docs.ag-ui.com/introduction) for each event. See `packages/core/src/types.ts` for the types that this library uses.
 
 ## One turn, step by step
