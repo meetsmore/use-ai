@@ -924,7 +924,7 @@ const codeBlocks = { viz: VizBlock };
 ````
 
 An answer containing ```` ```viz ```` now shows `VizBlock`; other languages keep the
-built-in rendering. The renderers also apply inside a custom `Message` slot
+built-in rendering: the language name and a copy button above the code. The renderers also apply inside a custom `Message` slot
 that renders `DefaultMessage`, so they combine with other slot overrides.
 
 The component receives `code` and `language`. `code` updates as the answer streams
@@ -1110,6 +1110,7 @@ Customize the chat UI appearance with the `theme` prop (all fields are optional 
     textColor: '#1f2937',
     secondaryTextColor: '#6b7280',
     borderColor: '#e5e7eb',
+    codeBlockBackground: 'rgba(0, 0, 0, 0.1)',
     onlineColor: '#10b981',
     tableHeaderBackground: 'transparent',
     errorBackground: '#fee2e2',
