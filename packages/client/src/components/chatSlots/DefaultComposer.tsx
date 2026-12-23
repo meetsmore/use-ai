@@ -161,7 +161,8 @@ export function DefaultComposer({
           onPaste={handlePaste}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          placeholder={status ? strings.input.placeholder : placeholder}
+          // The status has its own line, so do not repeat it here. A text the app passes stays.
+          placeholder={placeholder === status ? strings.input.placeholder : placeholder}
           disabled={inputDisabled}
           rows={1}
           style={{

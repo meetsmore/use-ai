@@ -12,6 +12,30 @@ function panel(props: Partial<React.ComponentProps<typeof UseAIChatPanel>> = {})
   );
 }
 
+const composerProps: ChatComposerSlotProps = {
+  input: '',
+  connected: true,
+  loading: false,
+  placeholder: '',
+  status: null,
+  canSend: false,
+  canAbort: false,
+  attachments: [],
+  fileUploadEnabled: false,
+  fileError: null,
+  pendingApprovals: [],
+  onInputChange: () => {},
+  onSend: () => {},
+  onOpenFilePicker: () => {},
+  onRemoveAttachment: () => {},
+  onAddFiles: () => {},
+  submitMode: 'enter',
+  attachmentProcessing: new Map(),
+  disclaimerVisible: false,
+  slashCommands: { isOpen: false, onKeyDown: () => false, list: null },
+  children: null,
+};
+
 describe('DefaultComposer status line', () => {
   test('is absent while nothing is in progress', () => {
     const { queryByTestId, getByTestId } = render(panel());
@@ -64,22 +88,43 @@ describe('DefaultComposer status line', () => {
 });
 
 describe('DefaultComposer buttons', () => {
-  test('send and stop take one place and use the flat theme colors', () => {
-    const theme = { ...defaultTheme, stopButtonBackground: 'rgb(1, 2, 3)' };
-    const withTheme = (loading: boolean) => (
-      <ThemeContext.Provider value={theme}>{panel({ loading, onAbort: mock(() => {}) })}</ThemeContext.Provider>
-    );
-    const { getByTestId, queryByTestId, rerender } = render(withTheme(false));
+  const theme = { ...defaultTheme, primaryColor: 'rgb(4, 5, 6)', stopButtonBackground: 'rgb(1, 2, 3)' };
+  const inTheme = (props: Partial<ChatComposerSlotProps>) => (
+    <ThemeContext.Provider value={theme}>
+      <DefaultComposer {...composerProps} {...props} />
+    </ThemeContext.Provider>
+  );
 
-    expect(getByTestId('chat-send-button')).toBeDisabled();
+  test('the send button is a flat square in the primary color', () => {
+    const { getByTestId, queryByTestId } = render(inTheme({ canSend: true }));
+
+    const send = getByTestId('chat-send-button');
+    expect(send).not.toBeDisabled();
+    expect(send.style.background).toBe('rgb(4, 5, 6)');
+    expect(send.style.width).toBe('28px');
+    expect(send.style.borderRadius).toBe('4px');
     expect(queryByTestId('chat-stop-button')).toBeNull();
+  });
 
-    rerender(withTheme(true));
+  test('during a run the stop button takes its place', () => {
+    const { getByTestId, queryByTestId } = render(inTheme({ loading: true, canAbort: true, onAbort: () => {} }));
+
     const stop = getByTestId('chat-stop-button');
-    expect(queryByTestId('chat-send-button')).toBeNull();
-    expect(stop.style.background).toContain('rgb(1, 2, 3)');
+    expect(stop.style.background).toBe('rgb(1, 2, 3)');
     expect(stop.style.width).toBe('28px');
     expect(stop.style.borderRadius).toBe('4px');
+    expect(queryByTestId('chat-send-button')).toBeNull();
+  });
+});
+
+describe('DefaultComposer placeholder', () => {
+  test('a text passed by an app that wraps the composer stays during a run', () => {
+    const { getByTestId } = render(
+      <DefaultComposer {...composerProps} loading status="Thinking..." placeholder="Ask about this order" />
+    );
+
+    expect(getByTestId('chat-input')).toHaveAttribute('placeholder', 'Ask about this order');
+    expect(getByTestId('chat-status')).toHaveTextContent('Thinking...');
   });
 });
 
@@ -88,30 +133,7 @@ describe('DefaultComposer command autocomplete', () => {
   test('is not clipped by the box around the input', () => {
     const list = <div data-testid="command-list" style={{ position: 'absolute', bottom: '100%' }} />;
     const { getByTestId } = render(
-      <DefaultComposer
-        input="/"
-        connected
-        loading={false}
-        placeholder=""
-        status={null}
-        canSend
-        canAbort={false}
-        attachments={[]}
-        fileUploadEnabled={false}
-        fileError={null}
-        pendingApprovals={[]}
-        onInputChange={() => {}}
-        onSend={() => {}}
-        onOpenFilePicker={() => {}}
-        onRemoveAttachment={() => {}}
-        onAddFiles={() => {}}
-        submitMode="enter"
-        attachmentProcessing={new Map()}
-        disclaimerVisible={false}
-        slashCommands={{ isOpen: true, onKeyDown: () => false, list }}
-      >
-        {null}
-      </DefaultComposer>
+      <DefaultComposer {...composerProps} slashCommands={{ isOpen: true, onKeyDown: () => false, list }} />
     );
 
     const box = getByTestId('command-list').parentElement!;
