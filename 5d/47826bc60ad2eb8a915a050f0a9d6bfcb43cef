@@ -1,0 +1,64 @@
+packages/client/src/client.ts
+  s_4507b6a00f4968::t_aed8e5a5321f12 12,254,266-271,304-308,311,479-493,496,498,507,766-771,774-776,792,800,802
+CLAUDE.md
+  s_4507b6a00f4968::t_7aeb14e29ddb4d 128
+packages/client/src/hooks/useServerEvents.refusedCall.test.tsx
+  s_4507b6a00f4968::t_e51e995167473a 1-195
+packages/server/src/utils/dropUnexpectedToolResults.ts
+  s_4507b6a00f4968::t_293a8f506b939a 1-22
+packages/server/src/server.ts
+  s_4507b6a00f4968::t_cf359d4c1cec88 27,665-669,671
+packages/client/src/client.test.ts
+  s_4507b6a00f4968::t_3d8a9f616cf322 445-457,586,601,609
+  s_4507b6a00f4968::t_470b4abd1c181b 402-407,423,437,583-585,587-597,599-600,602-608,610-614
+  5ce0c4f48568fb90 598,615-616
+packages/server/src/utils/dropUnexpectedToolResults.test.ts
+  s_4507b6a00f4968::t_7319de21785f6c 1-43
+packages/server/src/types.ts
+  s_4507b6a00f4968::t_b4a540fcb4b743 252
+packages/core/src/types.ts
+  s_4507b6a00f4968::t_279e2df1420206 271-285
+packages/server/src/agents/AISDKAgent.ts
+  s_4507b6a00f4968::t_615b9149142d67 34,1311-1312,1316-1318
+packages/server/src/tool-execution.integration.test.ts
+  s_4507b6a00f4968::t_d4ebaf2a2eb858 19-21,23,431-513
+packages/core/src/index.ts
+  s_4507b6a00f4968::t_b4b9b00712967a 42
+packages/client/src/hooks/useServerEvents.ts
+  s_4507b6a00f4968::t_5ed3a5149b8727 12,387,393-398
+docs/websocket-protocol.md
+  s_4507b6a00f4968::t_4546a53cc84590 94-95
+packages/server/src/message-conversion.test.ts
+  s_4507b6a00f4968::t_bcccc519b2c4d1 351-390
+packages/client/src/types.ts
+  s_4507b6a00f4968::t_eeb21ccf46969a 101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5d47826bc60ad2eb8a915a050f0a9d6bfcb43cef",
+  "prompts": {
+    "5ce0c4f48568fb90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b0f58baf-71c4-4f54-a996-fe88137dcc56",
+        "model": "claude-opus-4-6"
+      },
+      "human_author": "deer-agent <deer@noreply>",
+      "total_additions": 222,
+      "total_deletions": 0,
+      "accepted_lines": 57,
+      "overriden_lines": 0
+    }
+  },
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
