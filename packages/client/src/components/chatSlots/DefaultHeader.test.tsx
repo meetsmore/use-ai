@@ -153,6 +153,24 @@ describe('DefaultHeader', () => {
     expect(header.getByTestId('new-chat-button')).toBeEnabled();
   });
 
+  test('blocks every other action until the clicked chat is loaded', async () => {
+    let finishLoad = () => {};
+    const onLoadChat = mock((_chatId: string) => new Promise<void>((resolve) => { finishLoad = resolve; }));
+    const header = renderHeader({ onLoadChat });
+    const menu = await openHistory(header);
+
+    fireEvent.click(menu.getByText('Last week'));
+    await waitFor(() => expect(header.getByTestId('new-chat-button')).toBeDisabled());
+    fireEvent.click(header.getByTestId('chat-history-new-chat-button'));
+    fireEvent.click(row(menu, 'Last week').getByTestId('delete-chat-button'));
+    expect(header.onNewChat).not.toHaveBeenCalled();
+    expect(header.onDeleteChat).not.toHaveBeenCalled();
+
+    await act(async () => finishLoad());
+    expect(header.queryByTestId('chat-history-menu')).toBeNull();
+    expect(header.getByTestId('new-chat-button')).toBeEnabled();
+  });
+
   test('drops the row of a deleted chat even when creating the replacement fails', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const header = renderHeader({ onNewChat: mock(async () => { throw new Error('offline'); }) });

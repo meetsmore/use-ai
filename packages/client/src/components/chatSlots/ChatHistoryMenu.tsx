@@ -9,7 +9,7 @@ interface ChatHistoryMenuProps {
   currentChatId: string | null;
   /** Whether the open chat has no messages yet. */
   currentChatEmpty: boolean;
-  /** Disables every action, while a chat is being deleted. */
+  /** Disables every action, while one of them is in progress. */
   disabled: boolean;
   onLoadChat: (chatId: string) => void;
   onDeleteChat?: (chatId: string) => void;

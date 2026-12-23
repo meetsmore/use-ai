@@ -30,9 +30,20 @@ export function DefaultHeader({
   const chatHistoryDropdown = useDropdownState();
   const agentDropdown = useDropdownState();
   const [chatHistory, setChatHistory] = useState<Array<Omit<Chat, 'messages'>>>([]);
-  // Blocks switching chats while a delete is saved, so that what follows it applies to the chat
-  // the user was in when they confirmed.
-  const [deleting, setDeleting] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  /**
+   * Runs one chat action at a time. Opening, creating and deleting a chat can each wait for the
+   * repository, and a second action started meanwhile would be mixed up with the first.
+   */
+  const runExclusive = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleNewChat = async () => {
     if (onNewChat) {
@@ -52,7 +63,6 @@ export function DefaultHeader({
   const handleDeleteChat = async (chatId: string) => {
     if (!onDeleteChat || !confirm(strings.header.deleteConfirm)) return;
 
-    setDeleting(true);
     try {
       await onDeleteChat(chatId);
       // Before the calls below, which can fail and would leave a row for a chat that is gone.
@@ -66,8 +76,6 @@ export function DefaultHeader({
       }
     } catch (error) {
       console.error('[use-ai] Failed to delete chat or to start a new one:', error);
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -249,7 +257,7 @@ export function DefaultHeader({
             testId="chat-history-dropdown-button"
             label={strings.chatHistoryMenu.open}
             expanded={chatHistoryDropdown.isOpen}
-            disabled={deleting}
+            disabled={busy}
             onClick={toggleChatHistory}
           >
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -262,8 +270,8 @@ export function DefaultHeader({
           <HeaderIconButton
             testId="new-chat-button"
             label={strings.header.newChat}
-            disabled={deleting}
-            onClick={handleNewChat}
+            disabled={busy}
+            onClick={() => runExclusive(handleNewChat)}
           >
             <PlusIcon size={20} />
           </HeaderIconButton>
@@ -274,8 +282,8 @@ export function DefaultHeader({
           <HeaderIconButton
             testId="delete-chat-button"
             label={strings.header.deleteChat}
-            disabled={deleting}
-            onClick={() => handleDeleteChat(currentChatId)}
+            disabled={busy}
+            onClick={() => runExclusive(() => handleDeleteChat(currentChatId))}
           >
             <TrashIcon />
           </HeaderIconButton>
@@ -290,13 +298,13 @@ export function DefaultHeader({
           chats={chatHistory}
           currentChatId={currentChatId}
           currentChatEmpty={messages.length === 0}
-          disabled={deleting}
-          onLoadChat={handleLoadChat}
-          onDeleteChat={onDeleteChat && handleDeleteChat}
-          onNewChat={onNewChat && (async () => {
+          disabled={busy}
+          onLoadChat={(chatId) => runExclusive(() => handleLoadChat(chatId))}
+          onDeleteChat={onDeleteChat && ((chatId) => runExclusive(() => handleDeleteChat(chatId)))}
+          onNewChat={onNewChat && (() => runExclusive(async () => {
             await handleNewChat();
             chatHistoryDropdown.close();
-          })}
+          }))}
         />
       )}
     </div>
