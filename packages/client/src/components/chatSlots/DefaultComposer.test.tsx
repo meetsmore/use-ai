@@ -118,7 +118,7 @@ describe('DefaultComposer buttons', () => {
 });
 
 describe('DefaultComposer file error', () => {
-    test('marks a refused file, with the text on the error background', () => {
+  test('marks a refused file, with the text on the error background', () => {
     const theme = { ...defaultTheme, dangerColor: 'rgb(3, 3, 3)', errorBackground: 'rgb(4, 4, 4)' };
     const { getByTestId } = render(
       <ThemeContext.Provider value={theme}>
