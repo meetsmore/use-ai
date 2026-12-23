@@ -46,7 +46,7 @@ export const defaultTheme = {
   unreadIndicatorColor: '#ff4444',
 
   // Error/danger colors
-  /** Error message background */
+  /** Background of file errors above the input and of a hovered delete button */
   errorBackground: '#fee2e2',
   /** Error text color. A failed answer shows it directly on `backgroundColor`. */
   errorTextColor: '#dc2626',
