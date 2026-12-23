@@ -63,6 +63,12 @@ test.describe('Send while an answer is in progress', () => {
     // The draft does not replace the stop button.
     await expect(page.getByTestId('chat-stop-button')).toBeVisible();
     await expect(page.getByTestId('chat-send-button')).toHaveCount(0);
+
+    // Enter that confirms an IME conversion (Japanese, for example) does not stop the answer.
+    await page.getByTestId('chat-input').dispatchEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true });
+    const soFar = Number((await page.getByTestId('chat-message-assistant-streaming').innerText()).trim().split(/\s+/).pop());
+    await expectStreaming(page, String(soFar + 20));
+
     await page.getByTestId('chat-input').press('Enter');
 
     await expect(page.getByTestId('chat-message-assistant').last()).toContainText('BRAVO', { timeout: 15000 });
