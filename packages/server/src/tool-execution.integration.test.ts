@@ -16,7 +16,11 @@ import {
   createToolCallMockModel,
   createSequentialMockModel,
   createToolValidatorMockModel,
+  createTextStreamChunks,
+  createToolCallStreamChunks,
+  simulateReadableStream,
 } from '../test/integration-test-utils';
+import { MockLanguageModelV3 } from 'ai/test';
 import { AISDKAgent } from './agents/AISDKAgent';
 import { defineServerTool } from './tools';
 import { z } from 'zod';
@@ -419,6 +423,89 @@ describe('Server tool argument validation', () => {
     expect(badResult.message).toContain('Invalid arguments for tool find_user');
     expect(badResult.message).toContain('args/id');
     expect(JSON.parse(results.find((r) => r.toolCallId === 'good-call')!.content)).toEqual({ found: true });
+
+    socket.disconnect();
+    server.close();
+  });
+});
+
+// See ToolCallEndExtensions.
+describe('A call the server refuses because it does not have the tool', () => {
+  const openPage: Tool = { name: 'open_page', description: 'Open a page', parameters: { type: 'object', properties: {} } };
+  const saveForm: Tool = { name: 'save_form', description: 'Save the form', parameters: { type: 'object', properties: {} } };
+  const call = (toolCallId: string, toolName: string) => ({ toolCalls: [{ toolCallId, toolName, input: {} }] });
+
+  test('is marked invalid for the client, which then sends the tool for a later step', async () => {
+    const port = 9181;
+    const model = createSequentialMockModel([
+      call('open-1', 'open_page'),
+      call('save-1', 'save_form'),
+      call('open-2', 'open_page'),
+      call('save-2', 'save_form'),
+      { text: 'Saved' },
+    ]);
+    const server = new UseAIServer({
+      port,
+      agents: { test: new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } }) },
+      defaultAgent: 'test',
+    });
+    cleanup.trackServer(server);
+    const socket = await cleanup.createTestClient(port);
+
+    socket.on('event', (event: { type: string; toolCallId: string; invalid?: boolean }) => {
+      if (event.type !== EventType.TOOL_CALL_END) return;
+      if (!event.invalid) {
+        sendToolResult(socket, event.toolCallId, { ran: event.toolCallId });
+        return;
+      }
+      // As UseAIClient does.
+      socket.emit('message', {
+        type: 'tool_result',
+        data: {
+          messageId: 'm', toolCallId: 'no-call', role: 'tool', content: '{"error":"Not executed"}',
+          forwardedProps: { tools: [openPage, saveForm], state: null },
+        },
+      });
+    });
+    sendRunAgent(socket, { prompt: 'Open the form and save it', tools: [openPage] });
+    const events = await collectEventsUntil(socket, EventType.RUN_FINISHED);
+
+    const ends = events.filter(e => e.type === EventType.TOOL_CALL_END) as Array<{ toolCallId: string; invalid?: boolean }>;
+    expect(ends.map(e => [e.toolCallId, e.invalid])).toEqual([
+      ['open-1', undefined], ['save-1', true], ['open-2', undefined], ['save-2', undefined],
+    ]);
+    const results = events.filter(e => e.type === EventType.TOOL_CALL_RESULT) as Array<{ toolCallId: string; content: string }>;
+    expect(results.map(r => r.toolCallId)).toEqual(['open-1', 'save-1', 'open-2', 'save-2']);
+    expect(JSON.parse(results[1].content).error).toContain("unavailable tool 'save_form'");
+    expect(JSON.parse(results[3].content)).toEqual({ ran: 'save-2' });
+
+    socket.disconnect();
+    server.close();
+  });
+
+  // The AI SDK does not execute this call either, although the tool is there.
+  test('is marked invalid as well when its arguments are not JSON', async () => {
+    const port = 9182;
+    let step = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: step++ === 0 ? createToolCallStreamChunks('open-1', 'open_page', '{"page":') : createTextStreamChunks('Sorry'),
+        }),
+      }),
+    });
+    const server = new UseAIServer({
+      port,
+      agents: { test: new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } }) },
+      defaultAgent: 'test',
+    });
+    cleanup.trackServer(server);
+    const socket = await cleanup.createTestClient(port);
+
+    sendRunAgent(socket, { prompt: 'Open the form', tools: [openPage] });
+    const events = await collectEventsUntil(socket, EventType.RUN_FINISHED);
+
+    expect(events.find(e => e.type === EventType.TOOL_CALL_END)).toMatchObject({ toolCallId: 'open-1', invalid: true });
 
     socket.disconnect();
     server.close();

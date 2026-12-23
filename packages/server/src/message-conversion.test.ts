@@ -348,6 +348,46 @@ describe('Bug 2: Server message conversion preserves tool calls on reconnection'
   });
 });
 
+// See dropUnexpectedToolResults().
+describe('A history with two results for one tool call', () => {
+  test('reaches the model with only the first one', async () => {
+    const port = 18907;
+    const mockModel = createSequentialMockModel([{ text: 'OK' }]);
+    const server = new UseAIServer({
+      port,
+      agents: { test: new AISDKAgent({ hooks: { loadConfig: () => ({ model: mockModel }) } }) },
+      defaultAgent: 'test',
+    });
+    cleanup.trackServer(server);
+    const ws = await cleanup.createTestClient(port);
+
+    const call = (toolCallId: string) => ({
+      id: uuidv4(),
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: toolCallId, type: 'function', function: { name: 'save_form', arguments: '{}' } }],
+    }) as AGUIMessage;
+    const result = (toolCallId: string, content: string) => ({ id: uuidv4(), role: 'tool', content, toolCallId }) as AGUIMessage;
+    sendRunAgent(ws, {
+      prompt: 'Go on',
+      previousMessages: [
+        call('save-1'), result('save-1', '{"error":"unavailable"}'),
+        call('open-1'), result('save-1', '{"saved":true}'), result('open-1', '{"opened":true}'),
+      ],
+    });
+    expect((await collectEventsUntilDone(ws)).error).toBe(false);
+
+    const prompt = mockModel.doStreamCalls[0].prompt as Array<{ role: string; content: Array<{ toolCallId: string; output: { value: unknown } }> }>;
+    const results = prompt.filter(message => message.role === 'tool').flatMap(message => message.content);
+    expect(results.map(part => [part.toolCallId, part.output.value])).toEqual([
+      ['save-1', { error: 'unavailable' }],
+      ['open-1', { opened: true }],
+    ]);
+
+    ws.disconnect();
+  });
+});
+
 describe('Reasoning parts roundtrip through message conversion', () => {
   test('assistant messages with reasoningParts should include reasoning content blocks when sent to model', async () => {
     const port = 18904;

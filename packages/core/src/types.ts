@@ -268,6 +268,21 @@ export interface ToolCallStartExtensions {
   annotations?: ToolAnnotations;
 }
 
+/**
+ * use-ai extensions to the AG-UI ToolCallEndEvent.
+ * These fields are optional to maintain compatibility with standard AG-UI services.
+ */
+export interface ToolCallEndExtensions {
+  /**
+   * True when the server refused the call: it has no such tool in this step, or
+   * the arguments are not valid JSON. The AI is told the call failed, and that
+   * error follows as TOOL_CALL_RESULT. The client must not run the tool, even if
+   * it has it by now: a page change can register a tool after the client's last
+   * message to the server.
+   */
+  invalid?: boolean;
+}
+
 // ============================================================================
 // Tool Approval Events (use-ai extension)
 // ============================================================================

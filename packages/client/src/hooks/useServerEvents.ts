@@ -9,6 +9,7 @@ import type {
   TextMessageContentEvent,
   TextMessageStartEvent,
   ToolCallStartExtensions,
+  ToolCallEndExtensions,
   ToolApprovalRequestEvent,
   ReasoningMessageContentEvent,
   ReasoningPart,
@@ -383,11 +384,17 @@ export function useServerEvents({
         { kind: 'tool_call', toolCallId: e.toolCallId, name: e.toolCallName, args: '', status: 'receiving-args' },
       ]);
     } else if (event.type === EventType.TOOL_CALL_END) {
-      const toolCallEnd = event as ToolCallEndEvent;
+      const toolCallEnd = event as ToolCallEndEvent & ToolCallEndExtensions;
       const toolCallId = toolCallEnd.toolCallId;
 
       setExecutingTool(prev => prev?.toolCallId === toolCallId ? null : prev);
       updateToolCallPart(toolCallId, part => ({ ...part, status: 'running' }));
+
+      // The AI is told that this call failed, so do not run it.
+      if (toolCallEnd.invalid) {
+        logger.debug(`[ServerEvents] Tool call ${toolCallId} was refused by the server, not running it`);
+        return;
+      }
 
       const toolCallData = (client as unknown as { currentToolCalls: Map<string, { name: string; args: string }> }).currentToolCalls.get(toolCallId);
       if (!toolCallData) {

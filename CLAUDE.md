@@ -125,7 +125,7 @@ useAI({
 
 **Client → Server messages:**
 - `run_agent`: User prompt with tools, state, conversation history (chat)
-- `tool_result`: Tool execution result
+- `tool_result`: Tool execution result, with the client's current tools and state. Also sent after a call the server marked `invalid`, although the tool did not run
 - `abort_run`: Cancel current run
 
 **Server → Client events:**
