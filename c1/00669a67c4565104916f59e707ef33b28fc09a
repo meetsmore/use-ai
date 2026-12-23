@@ -1,0 +1,25 @@
+packages/client/src/theme/theme.ts
+  s_ee205efd1b4a05::t_7f635f8f1b0c49 11,51
+packages/client/src/components/chatSlots/DefaultMessage.test.tsx
+  s_ee205efd1b4a05::t_7f635f8f1b0c49 149-160
+packages/client/src/theme/strings.ts
+  s_ee205efd1b4a05::t_7f635f8f1b0c49 116
+packages/client/src/components/chatSlots/DefaultMessage.tsx
+  s_ee205efd1b4a05::t_7f635f8f1b0c49 64,66,72,88-90,92,123,125,193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c100669a67c4565104916f59e707ef33b28fc09a",
+  "prompts": {},
+  "sessions": {
+    "s_ee205efd1b4a05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "868de1e6-f170-439d-ad8b-8c4f9330b81b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
