@@ -223,7 +223,7 @@ export function DefaultComposer({
             )}
           </div>
 
-          {/* Right side - send button, replaced by a stop button during a run */}
+          {/* Right side - send button, stop button during a run, or both (see showSend) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {showStop && (
               <button

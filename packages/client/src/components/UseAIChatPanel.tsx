@@ -103,6 +103,12 @@ export interface UseAIChatPanelProps {
   fileUploadConfig?: FileUploadConfig;
   /** File processing state for send-time transformations (e.g., OCR) */
   fileProcessing?: FileProcessingState | null;
+  /**
+   * Whether attachments of the message just sent are still processed or uploaded. Its run has not
+   * started, so there is no answer to stop yet and the next message cannot be sent.
+   * @default false
+   */
+  preparingAttachments?: boolean;
   commands?: SavedCommand[];
   onSaveCommand?: (name: string, text: string) => Promise<string>;
   /**
@@ -174,6 +180,7 @@ export function UseAIChatPanel({
   onAgentChange,
   fileUploadConfig,
   fileProcessing,
+  preparingAttachments = false,
   commands = [],
   onSaveCommand,
   enabledFeatures,
@@ -293,10 +300,9 @@ export function UseAIChatPanel({
   }, [messages.length, suggestions]);
 
   // A run of the chat on screen can be stopped to send the next message. A run of another chat
-  // is left alone. While the attachments of the previous message are processed there is no run
+  // is left alone. While the attachments of the previous message are prepared there is no run
   // to stop yet, and the wait for one could be long.
-  const processingFiles = fileProcessing?.status === 'processing';
-  const canStopToSend = loadingInCurrentChat && !!onAbort && !sendAfterStop && !processingFiles;
+  const canStopToSend = loadingInCurrentChat && !!onAbort && !sendAfterStop && !preparingAttachments;
   const canSend = !!(
     connected &&
     (!loading || canStopToSend) &&

@@ -102,4 +102,36 @@ describe('UseAIProvider — abortRun while a message is being sent', () => {
     await act(async () => { await chat.sendMessage('second'); });
     expect(sent.map(message => message.type)).toEqual(['run_agent', 'abort_run', 'run_agent']);
   });
+
+  test('says that attachments are prepared until the backend has them', async () => {
+    let finishUpload = (_url: string) => {};
+    const backend = { prepareForSend: () => new Promise<string>(resolve => { finishUpload = resolve; }) };
+    render(
+      <UseAIProvider serverUrl="http://localhost:8081" renderChat={false} fileUploadConfig={{ backend }}>
+        <Probe />
+      </UseAIProvider>
+    );
+    await act(async () => {
+      socket.connected = true;
+      socketHandlers.get('connect')!();
+      await tick(0);
+    });
+
+    const file = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' });
+    let sending: Promise<void>;
+    await act(async () => {
+      sending = chat.sendMessage('read this', [{ id: 'file-1', file }]);
+      await tick();
+    });
+    expect(chat.loading).toBe(true);
+    expect(chat.preparingAttachments).toBe(true);
+
+    await act(async () => {
+      finishUpload('https://files.example/report.pdf');
+      await sending;
+    });
+    expect(chat.loading).toBe(true);
+    expect(chat.preparingAttachments).toBe(false);
+    expect(sent.map(message => message.type)).toEqual(['run_agent']);
+  });
 });

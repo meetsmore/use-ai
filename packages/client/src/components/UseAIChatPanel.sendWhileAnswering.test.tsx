@@ -144,13 +144,13 @@ describe('UseAIChatPanel — sending during a run', () => {
   });
 
   test('sends nothing while the attachments of the previous message are processed', async () => {
-    const panel = renderPanel({ fileProcessing: { status: 'processing' } });
+    const panel = renderPanel({ preparingAttachments: true });
     await panel.type('next');
     expect(composer.canSend).toBe(false);
     await panel.send();
     expect(panel.calls).toEqual([]);
 
-    await panel.update({ fileProcessing: null });
+    await panel.update({ preparingAttachments: false });
     expect(composer.canSend).toBe(true);
   });
 

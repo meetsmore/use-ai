@@ -205,4 +205,30 @@ describe('useServerEvents — abort handling', () => {
     expect(content).toBe(defaultStrings.errors[ErrorCode.API_OVERLOADED]);
     expect(displayMode).toBe('error');
   });
+
+  it('keeps loading until the error is saved, so the next message is not saved at the same time', async () => {
+    let finishSaving = () => {};
+    const saveAIResponse = mock(() => new Promise<void>((resolve) => { finishSaving = resolve; }));
+    const { result } = renderHook(() =>
+      useServerEvents({ toolSystem: makeToolSystem(), saveAIResponse, strings: defaultStrings }),
+    );
+    const { client } = makeClient();
+    act(() => { result.current.setLoading(true); });
+
+    let handled: Promise<void>;
+    await act(async () => {
+      handled = result.current.handleServerEvent(client, {
+        type: EventType.RUN_ERROR,
+        message: ErrorCode.API_OVERLOADED,
+        timestamp: Date.now(),
+      } as never);
+    });
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      finishSaving();
+      await handled;
+    });
+    expect(result.current.loading).toBe(false);
+  });
 });

@@ -233,7 +233,8 @@ export interface ChatPanelProps {
   /** Callback when a message is sent */
   onSendMessage: (message: string) => void;
   /**
-   * Aborts the in-flight run. No-op when no run is active.
+   * Aborts the in-flight run. While a message is still being prepared, its run is aborted as
+   * soon as it is sent. No-op when nothing is in progress.
    * Use this to wire a "stop" button while `loading` is true.
    */
   onAbort: () => void;
@@ -561,6 +562,7 @@ export function UseAIProvider({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [messages, setMessages] = useState<PersistedMessage[]>([]);
   const [fileProcessingState, setFileProcessingState] = useState<FileProcessingState | null>(null);
+  const [preparingAttachments, setPreparingAttachments] = useState(false);
 
   const handleSetChatOpen = useCallback((open: boolean) => {
     setIsChatOpen(open);
@@ -780,6 +782,7 @@ export function UseAIProvider({
 
     if (attachments && attachments.length > 0) {
       serverEvents.setLoading(true);
+      setPreparingAttachments(true);
 
       let fileContent: MultimodalContent[];
       try {
@@ -796,6 +799,7 @@ export function UseAIProvider({
         throw error;
       } finally {
         setFileProcessingState(null);
+        setPreparingAttachments(false);
       }
 
       // Persist the transformed text alongside attachment metadata so the
@@ -937,6 +941,7 @@ export function UseAIProvider({
     suggestions: promptState.aggregatedSuggestions,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    preparingAttachments,
     history: {
       currentId: chatManagement.displayedChatId,
       create: chatManagement.createNewChat,
@@ -1012,6 +1017,7 @@ export function UseAIProvider({
     onAgentChange: setAgent,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    preparingAttachments,
     commands,
     onSaveCommand: saveCommand,
     enabledFeatures,
