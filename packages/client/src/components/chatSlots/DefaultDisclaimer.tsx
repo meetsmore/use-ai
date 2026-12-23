@@ -10,7 +10,7 @@ export function DefaultDisclaimer({ text }: ChatDisclaimerSlotProps) {
     <div
       data-testid="chat-input-disclaimer"
       style={{
-        padding: '8px 16px 16px',
+        padding: '8px 12px 12px',
         fontSize: '12px',
         lineHeight: 1.3,
         color: theme.disclaimerTextColor,
