@@ -91,6 +91,19 @@ describe('built-in code block', () => {
     expect(queryByTestId(COPY)).not.toBeNull();
   });
 
+  test('is used when a registered language has no renderer', () => {
+    // What `{ viz: enabled ? Viz : undefined }` gives an app that is not type-checked.
+    const codeBlocks = { viz: undefined } as unknown as Record<string, React.ComponentType<ChatCodeBlockRendererProps>>;
+    const { container } = render(
+      <ChatRenderersContext.Provider value={{ codeBlocks }}>
+        <MarkdownContent content={'```viz\nchart\n```'} />
+      </ChatRenderersContext.Provider>
+    );
+
+    expect(labelOf(container)).toBe('viz');
+    expect(container.querySelector('pre')?.textContent).toBe('chart\n');
+  });
+
   test('keeps its nodes while the code streams in, so a selection survives', () => {
     const { container, getByTestId, rerender } = render(<MarkdownContent content={'```ts\nconst'} />);
     const pre = container.querySelector('pre')!;

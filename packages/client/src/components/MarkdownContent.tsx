@@ -66,6 +66,8 @@ function DefaultCodeBlock({ language, code, children }: {
           color: theme.secondaryTextColor,
           // Keeps the label out of a selection that spans the block.
           userSelect: 'none',
+          // Safari only knows the prefixed name, and React does not add it.
+          WebkitUserSelect: 'none',
         }}
       >
         <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -145,8 +147,11 @@ function CodeBlock({ node, children }: { node?: HastNode; children?: React.React
   const { codeBlocks } = useChatRenderers();
   const { language, code } = readCodeBlock(node) ?? { language: null, code: '' };
   const fallback = <DefaultCodeBlock language={language} code={code}>{children}</DefaultCodeBlock>;
-  if (language !== null && codeBlocks && Object.hasOwn(codeBlocks, language)) {
-    return <CodeBlockErrorBoundary code={code} language={language} Renderer={codeBlocks[language]} fallback={fallback} />;
+  const Renderer = language !== null && codeBlocks && Object.hasOwn(codeBlocks, language)
+    ? codeBlocks[language]
+    : undefined;
+  if (language !== null && Renderer) {
+    return <CodeBlockErrorBoundary code={code} language={language} Renderer={Renderer} fallback={fallback} />;
   }
   return fallback;
 }
