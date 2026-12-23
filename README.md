@@ -933,6 +933,31 @@ If rendering throws, that block falls back to the built-in code display while th
 rest of the answer remains visible. Rendering is retried when the block's code,
 language, or registered component changes.
 
+**Adding download formats to tables:**
+
+Every table in an answer has a copy button (tab-separated text, which pastes into a
+spreadsheet as cells) and a download menu with CSV. Register more formats in
+`tableExporters`, by file extension:
+
+```tsx
+import type { ChatTableData } from '@meetsmore-oss/use-ai-client';
+
+const tableExporters = {
+  xlsx: {
+    label: 'Excel (.xlsx)',
+    toBlob: async ({ headers, rows }: ChatTableData) => buildXlsx([headers, ...rows]),
+  },
+};
+
+<UseAIProvider serverUrl="wss://your-server.com" chatRenderers={{ tableExporters }}>
+  <App />
+</UseAIProvider>
+```
+
+Cells that a spreadsheet would run as a formula (`=...`, or a function call after `+`,
+`-` or `@`) get a leading `'` in the copied text and the CSV. An exporter receives the
+cell text unchanged, so write it as text.
+
 You can disable the floating button and chat UI by passing `null`:
 
 ```tsx
@@ -1086,6 +1111,7 @@ Customize the chat UI appearance with the `theme` prop (all fields are optional 
     secondaryTextColor: '#6b7280',
     borderColor: '#e5e7eb',
     onlineColor: '#10b981',
+    tableHeaderBackground: 'transparent',
     errorBackground: '#fee2e2',
     errorTextColor: '#dc2626',
     dangerColor: '#ef4444',

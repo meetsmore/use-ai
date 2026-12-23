@@ -15,6 +15,24 @@ export interface ChatCodeBlockRendererProps {
   language: string;
 }
 
+/** The text of a table in an answer, without markdown formatting. */
+export interface ChatTableData {
+  headers: string[];
+  /** The rows under the header. */
+  rows: string[][];
+}
+
+/** A file format offered in the download menu of a table. */
+export interface ChatTableExporter {
+  /** The menu item, e.g. `"Excel (.xlsx)"`. */
+  label: string;
+  /**
+   * Builds the file. Cell text comes from the model as is: write it as text, not
+   * as a formula, if the format has formulas.
+   */
+  toBlob: (table: ChatTableData) => Blob | Promise<Blob>;
+}
+
 /**
  * How things inside an answer are drawn, as opposed to `chatComponents`, which
  * replaces whole regions of the chat UI.
@@ -40,6 +58,18 @@ export interface UseAIChatRenderers {
    * ```
    */
   codeBlocks?: Record<string, React.ComponentType<ChatCodeBlockRendererProps>>;
+
+  /**
+   * More formats for the download menu of tables, by file extension without the
+   * dot. CSV is built in; a `csv` entry replaces it.
+   *
+   * @example
+   * ```tsx
+   * const tableExporters = { xlsx: { label: 'Excel (.xlsx)', toBlob: buildXlsx } };
+   * <UseAIProvider chatRenderers={{ tableExporters }} />
+   * ```
+   */
+  tableExporters?: Record<string, ChatTableExporter>;
 }
 
 const EMPTY_RENDERERS: UseAIChatRenderers = {};
