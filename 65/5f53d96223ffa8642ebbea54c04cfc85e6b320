@@ -1,0 +1,19 @@
+apps/example/test/chat-history.e2e.test.ts
+  s_8bbbb3c2da932c::t_e42901a4ff12b1 253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "655f53d96223ffa8642ebbea54c04cfc85e6b320",
+  "prompts": {},
+  "sessions": {
+    "s_8bbbb3c2da932c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5727bd41-64af-4505-a62a-47d4458611f4",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
