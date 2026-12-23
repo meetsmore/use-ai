@@ -139,6 +139,18 @@ export const defaultStrings = {
     fallbackMessages: ['Working', 'Processing', 'Thinking'],
   },
 
+  // Tables in an answer
+  table: {
+    /** Copy button tooltip */
+    copy: 'Copy table',
+    /** Copy button tooltip right after the table was copied */
+    copied: 'Copied',
+    /** Download button tooltip */
+    download: 'Download table',
+    /** Menu item that downloads the table as CSV */
+    csv: 'CSV (.csv)',
+  },
+
   // Tool approval dialog
   toolApproval: {
     /** Title shown in the approval dialog */

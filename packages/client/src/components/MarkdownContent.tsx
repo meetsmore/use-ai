@@ -1,4 +1,6 @@
 import React from 'react';
+import { MarkdownTable, MarkdownTableCell, MarkdownTableHeaderCell } from './MarkdownTable';
+import type { ChatTableData } from './chatRenderers';
 import ReactMarkdown, { uriTransformer } from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -12,17 +14,21 @@ export interface MarkdownContentProps {
 
 const REMARK_PLUGINS = [remarkGfm];
 
-/** The parts of a hast node that a fenced code block needs. */
+/** The parts of a hast node that a fenced code block or a table needs. */
 interface HastNode {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown };
+  properties?: { className?: unknown; alt?: unknown; dataFootnoteRef?: unknown };
   children?: HastNode[];
 }
 
 function textOf(node: HastNode): string {
-  if (node.type === 'text') return node.value ?? '';
+  // Raw HTML is shown as the text it is written as.
+  if (node.type === 'text' || node.type === 'raw') return node.value ?? '';
+  // The number of a footnote would read as part of the value: `16,500[^1]` as 16,5001.
+  if (node.properties?.dataFootnoteRef) return '';
+  if (node.tagName === 'img') return typeof node.properties?.alt === 'string' ? node.properties.alt : '';
   return (node.children ?? []).map(textOf).join('');
 }
 
@@ -156,6 +162,22 @@ function CodeBlock({ node, children }: { node?: HastNode; children?: React.React
   return fallback;
 }
 
+function childrenNamed(node: HastNode | undefined, tagName: string): HastNode[] {
+  return (node?.children ?? []).filter((child) => child.tagName === tagName);
+}
+
+/** Reads the cell text of a `<table>`, as its copy and download need it. */
+function readTable(table: HastNode | undefined): ChatTableData {
+  const [headers = [], ...rows] = [...childrenNamed(table, 'thead'), ...childrenNamed(table, 'tbody')]
+    .flatMap((section) => childrenNamed(section, 'tr'))
+    .map((row) => [...childrenNamed(row, 'th'), ...childrenNamed(row, 'td')].map((cell) => textOf(cell).trim()));
+  return { headers, rows };
+}
+
+function Table({ node, children }: { node?: HastNode; children?: React.ReactNode }) {
+  return <MarkdownTable table={readTable(node)}>{children}</MarkdownTable>;
+}
+
 /**
  * This map must stay a module-level constant.
  *
@@ -240,41 +262,9 @@ const MARKDOWN_COMPONENTS: Components = {
       }}
     />
   ),
-  table: ({ children }) => (
-    <div style={{ overflowX: 'auto', margin: '0.5em 0' }}>
-      <table
-        style={{
-          borderCollapse: 'collapse',
-          fontSize: '0.9em',
-          width: '100%',
-        }}
-      >
-        {children}
-      </table>
-    </div>
-  ),
-  th: ({ children }) => (
-    <th
-      style={{
-        padding: '0.4em 0.6em',
-        borderBottom: '2px solid rgba(0, 0, 0, 0.2)',
-        textAlign: 'left',
-        fontWeight: 600,
-      }}
-    >
-      {children}
-    </th>
-  ),
-  td: ({ children }) => (
-    <td
-      style={{
-        padding: '0.4em 0.6em',
-        borderBottom: '1px solid rgba(0, 0, 0, 0.1)',
-      }}
-    >
-      {children}
-    </td>
-  ),
+  table: Table as Components['table'],
+  th: MarkdownTableHeaderCell,
+  td: MarkdownTableCell,
   // Render images as links to prevent automatic HTTP requests.
   // <img> tags fire GET requests on render, which could be exploited
   // via prompt injection to exfiltrate sensitive data through URLs.

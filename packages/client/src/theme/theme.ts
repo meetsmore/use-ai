@@ -24,6 +24,8 @@ export const defaultTheme = {
   hoverBackground: '#f3f4f6',
   /** Active/selected item background */
   activeBackground: '#f0f0ff',
+  /** Background of the header row of a table in an answer */
+  tableHeaderBackground: 'transparent',
   /** Disabled button background */
   buttonDisabledBackground: '#e5e7eb',
   /** Stop (abort) button background — neutral so it doesn't read as a primary action */

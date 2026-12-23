@@ -292,7 +292,7 @@ export interface UseAIProviderOptions {
   chatComponents?: UseAIChatComponentOverrides;
   /**
    * How things inside an answer are drawn, such as fenced code blocks by
-   * language. Applies to the built-in chat, to `CustomChat`, and to custom
+   * language, and the download formats of tables. Applies to the built-in chat, to `CustomChat`, and to custom
    * `Message` slots that render `DefaultMessage`.
    */
   chatRenderers?: UseAIChatRenderers;
@@ -955,12 +955,13 @@ export function UseAIProvider({
     components: chatComponents,
   };
 
-  // Keyed on the inner map, so an inline `chatRenderers={{ codeBlocks }}` does
+  // Keyed on the inner maps, so an inline `chatRenderers={{ codeBlocks }}` does
   // not hand every consumer a new context value on each provider render.
   const codeBlockRenderers = chatRenderers?.codeBlocks;
+  const tableExporters = chatRenderers?.tableExporters;
   const chatRenderersValue = useMemo<UseAIChatRenderers>(
-    () => ({ codeBlocks: codeBlockRenderers }),
-    [codeBlockRenderers],
+    () => ({ codeBlocks: codeBlockRenderers, tableExporters }),
+    [codeBlockRenderers, tableExporters],
   );
 
   const isUIDisabled = CustomButton === null || CustomChat === null;
