@@ -1,0 +1,27 @@
+apps/example/test/send-while-answering.e2e.test.ts
+  s_01717510e9077e::t_06b4a3202b0f8c 1-151
+packages/client/src/components/UseAIChatPanel.sendWhileAnswering.test.tsx
+  s_01717510e9077e::t_26edf36919af83 1-148
+packages/client/src/components/chatSlots/DefaultComposer.run.test.tsx
+  s_01717510e9077e::t_09875607fc04c3 1-60
+packages/client/src/providers/useAIProvider.abortWhileSending.test.tsx
+  s_01717510e9077e::t_06282aa4341f50 1-105
+packages/client/src/providers/useAIProvider.tsx
+  s_01717510e9077e::t_2e39d4ac3c4090 733-737,739,745,845-855
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e522a34e1378bcba6f8fb37b3c19a3ef3c3c630",
+  "prompts": {},
+  "sessions": {
+    "s_01717510e9077e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "374f0ba1-6f39-44bc-b93b-f5dce7630662",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
