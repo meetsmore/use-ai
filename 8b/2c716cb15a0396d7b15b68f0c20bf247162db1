@@ -1,0 +1,45 @@
+docs/websocket-protocol.md
+  s_4507b6a00f4968::t_4546a53cc84590 94-95
+packages/client/src/client.test.ts
+  s_4507b6a00f4968::t_3d8a9f616cf322 437-453
+packages/client/src/client.ts
+  s_4507b6a00f4968::t_aed8e5a5321f12 12,123-124,248-249,258,270-276,311-313,316,484-498,501,503,512,771-775,778-779,795,803,805
+packages/client/src/hooks/useServerEvents.ts
+  s_4507b6a00f4968::t_5ed3a5149b8727 12,387,393-399
+packages/client/src/hooks/useServerEvents.unavailableTool.test.tsx
+  s_4507b6a00f4968::t_ebf0ce82c73b28 1-203
+packages/client/src/types.ts
+  s_4507b6a00f4968::t_eeb21ccf46969a 101
+packages/core/src/index.ts
+  s_4507b6a00f4968::t_b4b9b00712967a 42
+packages/core/src/types.ts
+  s_4507b6a00f4968::t_279e2df1420206 271-283
+packages/server/src/agents/AISDKAgent.ts
+  s_4507b6a00f4968::t_615b9149142d67 34,1311-1314,1318-1320
+packages/server/src/message-conversion.test.ts
+  s_4507b6a00f4968::t_bcccc519b2c4d1 351-431
+packages/server/src/server.ts
+  s_4507b6a00f4968::t_cf359d4c1cec88 27,665-669,671
+packages/server/src/tool-execution.integration.test.ts
+  s_4507b6a00f4968::t_d4ebaf2a2eb858 19-21,23,431-515
+packages/server/src/types.ts
+  s_4507b6a00f4968::t_b4a540fcb4b743 252
+packages/server/src/utils/dropRepeatedToolResults.ts
+  s_4507b6a00f4968::t_b5aabca8f29ddc 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b2c716cb15a0396d7b15b68f0c20bf247162db1",
+  "prompts": {},
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
