@@ -954,10 +954,9 @@ const tableExporters = {
 </UseAIProvider>
 ```
 
-Cells that a spreadsheet would run as a formula (`=...`, anything but a name after `@`, or
-anything but a number after `+` or `-`, such as the phone number `+81-90-0000-0000`) get a
-leading `'` in the copied text and the CSV. An exporter receives the cell text unchanged,
-so write it as text.
+A cell that starts with `=`, `@`, `+` or `-` gets a leading `'` in the copied text and the
+CSV, so that a spreadsheet does not run it as a formula. Signed numbers such as `-1,500` or
+`-5%` stay as they are. An exporter receives the cell text unchanged, so write it as text.
 
 You can disable the floating button and chat UI by passing `null`:
 

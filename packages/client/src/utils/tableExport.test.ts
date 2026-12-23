@@ -30,24 +30,29 @@ describe('tableToCsv', () => {
 describe('formula cells', () => {
   const cellOf = (cell: string) => tableToTsv({ headers: [cell], rows: [] });
 
-  for (const cell of ['=1+1', '=HYPERLINK("https://x.test")', '+SUM(A1)', '-cmd|x', '@SUM(A1)', '＝A1', '+81-90-0000-0000', '-1/2',
-    '-5% / month', '- none', '-B2', '-1 SUM(A1)', '-1 (SUM(A1))', '-1+A1',
-    `@'\\\\x.test\\[b.xlsx]S'!A1`, '@A1=1', '-1=A1', '-1<A1', '-1:A1', `-1='\\\\x.test\\[b.xlsx]S'!A1`, `-1 ('S'!A1)`]) {
-    test(`marks ${cell} as text`, () => {
-      expect(cellOf(cell)).toBe(`'${cell}`);
-      expect(tableToCsv({ headers: [cell], rows: [] })).toContain(`'`);
+  for (const cell of [
+    '=1+1', '=HYPERLINK("https://x.test")', '@SUM(A1)', '+SUM(A1)', '-cmd|x', '＝A1', '＠A1', '＋A1', '－A1',
+    ' =A1', '　=A1', '-1=A1', '-1+A1', `-1='\\\\x.test\\[b.xlsx]S'!A1`, '+81-90-0000-0000',
+    // Text to a spreadsheet anyway, so the mark costs nothing but looks.
+    '-3 days', '-10% (YoY)', '-1,500円（税込）', '@name', '--', '+',
+  ]) {
+    test(`marks ${JSON.stringify(cell)} as text`, () => {
+      expect(cellOf(cell)).toBe(`'${cell.replace(/\s/g, ' ')}`);
+      expect(tableToCsv({ headers: [cell], rows: [] })).toMatch(/^\uFEFF"?'/);
     });
   }
 
-  test('marks a formula with a line break in it', () => {
-    for (const cell of ['+\nHYPERLINK("https://x.test")', '@\nSUM(A1)']) {
-      expect(tableToCsv({ headers: [cell], rows: [] })).toContain(`"'${cell[0]}`);
-    }
+  test('marks a formula that starts after a line break', () => {
+    expect(tableToCsv({ headers: ['\n=A1'], rows: [] })).toBe(`\uFEFF"'\n=A1"\r\n`);
   });
 
-  for (const cell of ['-', '-5%', '+1,500', '-1.5', '--', '-1.5e-3', '-¥1,500', '-3 days', '-10% (YoY)', '-1,500円（税込）', '@name', '@scope/pkg', '090-0000-0000', 'a=b', '(3)']) {
-    test(`leaves ${cell} unchanged`, () => {
+  for (const cell of [
+    '-5%', '-1,500', '+1,500', '+0.5', '-.5', '-¥1,500', '－１，５００', '-',
+    '1,500', '090-0000-0000', 'a=b', 'a@x.test', '(3)', '',
+  ]) {
+    test(`leaves ${JSON.stringify(cell)} unchanged`, () => {
       expect(cellOf(cell)).toBe(cell);
+      expect(tableToCsv({ headers: [cell], rows: [] })).not.toContain(`'`);
     });
   }
 });

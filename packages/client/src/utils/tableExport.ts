@@ -1,33 +1,10 @@
 import type { ChatTableData } from '../components/chatRenderers';
 
-/**
- * A signed cell that is only a value: dashes, or one number with a unit or a note,
- * such as `-5%`, `+1,500`, `-1.5e-3`, `-3 days` or `-1,500円（税込）`. It lists the
- * characters a unit and a note may have, so that no reference or operator gets by. A
- * unit in front of a note has no Latin letters, which would make it a function call.
- */
-const SIGNED_VALUE = new RegExp(
-  '^[+\\-＋－](?:[+\\-＋－]*'
-  + '|\\s*[¥￥$€£]?[\\d０-９.][\\d０-９.,]*(?:e[+\\-]?\\d+)?'
-  + '(?:[\\p{L}\\s%％°]*|[\\p{Lo}\\s%％°]*[(（][\\p{L}\\p{N}\\s%％°.,、。・/\\-]*[)）]))$',
-  'iu',
-);
+/** A cell a spreadsheet may run as a formula, by its first character. Full-width forms count too. */
+const FORMULA_START = /^\s*[=@+\-＝＠＋－]/;
 
-/** A cell that starts with `@` and is only a name, such as `@name` or `@scope/pkg`. */
-const AT_NAME = /^[@＠][\p{L}\p{N}\s_./-]*$/u;
-
-/**
- * Whether a spreadsheet would run the cell as a formula: anything after `=`, anything
- * but a name after `@`, and anything but a value after `+` or `-`.
- * The last one also covers `+81-90-0000-0000`, which becomes a negative number, and
- * `- none`, which becomes an error. The full-width forms count too, since a Japanese
- * Excel reads them the same way.
- */
-function isFormula(cell: string): boolean {
-  return /^[=＝]/.test(cell)
-    || (/^[@＠]/.test(cell) && !AT_NAME.test(cell))
-    || (/^[+\-＋－]/.test(cell) && !SIGNED_VALUE.test(cell));
-}
+/** Exempt from `FORMULA_START`: a cell that is nothing but a signed number, so it still adds up, or a lone `-`. */
+const SIGNED_NUMBER = /^[+\-＋－][¥￥$€£]?\.?[\d０-９][\d０-９.,．，]*[%％]?$|^[-－]$/;
 
 /**
  * Keeps a cell from running as a formula by marking it as text with a leading `'`.
@@ -35,7 +12,7 @@ function isFormula(cell: string): boolean {
  * rest of the sheet to a URL, the same leak that rendering images as links prevents.
  */
 function asText(cell: string): string {
-  return isFormula(cell) ? `'${cell}` : cell;
+  return FORMULA_START.test(cell) && !SIGNED_NUMBER.test(cell) ? `'${cell}` : cell;
 }
 
 function lines({ headers, rows }: ChatTableData, toLine: (cells: string[]) => string, newline: string): string {
