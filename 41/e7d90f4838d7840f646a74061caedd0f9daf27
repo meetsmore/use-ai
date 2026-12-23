@@ -1,0 +1,53 @@
+CLAUDE.md
+  s_01717510e9077e::t_2932d32b20b4fd 174-177,180-181
+README.md
+  s_01717510e9077e::t_bc7d93d6836ef3 643-645,649,656-673
+apps/example/src/App.tsx
+  s_01717510e9077e::t_08e62a012acf9b 17,64,178
+apps/example/src/pages/RemoteStoragePage.tsx
+  s_01717510e9077e::t_46599410366b18 1-364
+apps/example/test/remote-storage.e2e.test.ts
+  s_01717510e9077e::t_744d5368308f79 1-302
+packages/client/src/components/UseAIChat.tsx
+  s_01717510e9077e::t_3ec215a1525d18 10-11,63-76,253-256
+packages/client/src/components/UseAIChatPanel.sendFailure.test.tsx
+  s_01717510e9077e::t_e24e9cb91e3214 1-157
+packages/client/src/components/UseAIChatPanel.tsx
+  s_01717510e9077e::t_f712fa480723fc 3-5,62-66,132-147,174-220,256-259,315,366-376,382-390,493,559-576
+packages/client/src/components/chatSlots/DefaultHeader.tsx
+  s_01717510e9077e::t_e0aa6bb918b1f0 86-91
+packages/client/src/hooks/useChatManagement.ts
+  s_01717510e9077e::t_7aaf180d9ab460 1,3,5,31-49,51-54,56-57,60,64-67,77-100,103,109,112-113,116,119,121,124-127,131,133,138-153,157-161,165,167,171,175-176,179-185,187-188,192-282,284-316,318,320-321,323-326,329-354,356-404,406-437,439-441,443-452,454,457-467,469-478,482-493,497,501-505,507-525,527-532,534,536,540-542,547,549,551,554,556,558-559,563-575,582-585,587,591,593-594,596-599,601-602,604,609-616,619-627,629-630,633,648-651,653-654,659-672,675-680,683-688,690-717,720,722-724,726,730,738-741,748,757-765,774
+packages/client/src/hooks/useFeedback.ts
+  s_01717510e9077e::t_95dd8538a83f05 8-9,25,32,38,60-61,68-69,76
+packages/client/src/index.ts
+  s_01717510e9077e::t_e915027362b1e6 161-162,164-165
+packages/client/src/providers/chatRepository/chatWriteQueue.test.ts
+  s_01717510e9077e::t_b282c967800219 1-192
+packages/client/src/providers/chatRepository/chatWriteQueue.ts
+  s_01717510e9077e::t_63ccfb50ce92bd 1-203
+packages/client/src/providers/useAIProvider.chatPersistence.test.tsx
+  s_01717510e9077e::t_a2cd8e948e0e04 1-725
+packages/client/src/providers/useAIProvider.tsx
+  s_01717510e9077e::t_357b0ea6061fcd 17-18,32,45-60,63,202-205,324-328,331-342,567,604-612,628-629,633-634,645,783-793,799-811,817-819,822,833,857,861-864,883,893-903,957-960,1017-1024,1085-1088
+packages/client/src/theme/strings.ts
+  s_01717510e9077e::t_b512a7e9c8553a 127-144
+packages/client/src/utils/sendErrors.ts
+  s_01717510e9077e::t_eb41100f7d8028 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "41e7d90f4838d7840f646a74061caedd0f9daf27",
+  "prompts": {},
+  "sessions": {
+    "s_01717510e9077e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "374f0ba1-6f39-44bc-b93b-f5dce7630662",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
