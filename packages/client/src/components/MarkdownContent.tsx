@@ -1,11 +1,20 @@
 import React from 'react';
 import ReactMarkdown, { uriTransformer } from 'react-markdown';
 import type { Components } from 'react-markdown';
+import { MarkdownSpan } from './StreamingCursor';
+import { rehypeStreamingCursor } from './rehypeStreamingCursor';
 import remarkGfm from 'remark-gfm';
 import { useChatRenderers, type ChatCodeBlockRendererProps } from './chatRenderers';
 
 export interface MarkdownContentProps {
   content: string;
+  /**
+   * Whether `content` is still being written. While true, a blinking cursor
+   * follows the last character. A block drawn by a `chatRenderers.codeBlocks`
+   * renderer gets none.
+   * @default false
+   */
+  streaming?: boolean;
 }
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -159,6 +168,7 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   pre: CodeBlock as Components['pre'],
+  span: MarkdownSpan,
   blockquote: ({ children }) => (
     <blockquote
       style={{
@@ -252,13 +262,14 @@ const MARKDOWN_COMPONENTS: Components = {
 /**
  * Renders markdown content with appropriate styling for the chat panel.
  *
- * Memoized on `content`: the chat panel re-renders on every streaming token,
+ * Memoized on its props: the chat panel re-renders on every streaming token,
  * and without this every message in the history would be re-parsed each time.
  */
-export const MarkdownContent = React.memo(function MarkdownContent({ content }: MarkdownContentProps) {
+export const MarkdownContent = React.memo(function MarkdownContent({ content, streaming = false }: MarkdownContentProps) {
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={[[rehypeStreamingCursor, { streaming }]]}
       components={MARKDOWN_COMPONENTS}
       // Links are sanitized by default, images are not. Without this,
       // `![x](javascript:alert(1))` becomes a clickable `javascript:` link

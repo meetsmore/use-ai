@@ -890,7 +890,7 @@ their implementations:
 
 | Export | Purpose |
 | --- | --- |
-| `MarkdownContent` | Render a Markdown string passed as `content`. |
+| `MarkdownContent` | Render a Markdown string passed as `content`. Pass the slot's `streaming` to show a cursor after the last character while the answer is written. |
 | `Reasoning` | Render `reasoningParts` with `theme`, `strings`, and optional `isStreaming`. |
 | `getTextFromContent` | Extract persisted text, including transformed-file text, for model/storage round-trips. |
 | `getDisplayTextFromContent` | Extract display text, omitting transformed-file text such as large OCR results. |
