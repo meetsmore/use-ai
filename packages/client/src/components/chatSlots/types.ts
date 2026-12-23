@@ -133,6 +133,10 @@ export interface ChatComposerSlotProps extends ChatSlotProps {
   connected: boolean;
   loading: boolean;
   placeholder: string;
+  /**
+   * Whether `onSend` does something now. It can be true while `loading` is: `onSend` then stops
+   * the run of this chat and sends the message once the run has ended.
+   */
   canSend: boolean;
   canAbort: boolean;
   attachments: FileAttachment[];

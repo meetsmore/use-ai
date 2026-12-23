@@ -730,13 +730,19 @@ export function UseAIProvider({
 
   // ── Abort ───────────────────────────────────────────────────────────────
 
+  // A send has no run to abort until its attachments are processed and the prompt is sent.
+  // An abort in that time is kept here and applied as soon as the run exists.
+  const sendingRef = useRef(false);
+  const abortWhenSentRef = useRef(false);
+
   const abortRun = useCallback(() => {
+    if (sendingRef.current) abortWhenSentRef.current = true;
     clientRef.current?.abortRun();
   }, []);
 
   // ── Message Sending ─────────────────────────────────────────────────────
 
-  const handleSendMessage = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
+  const startRun = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
     if (!clientRef.current) return;
 
     serverEvents.clearStreamingParts();
@@ -835,6 +841,17 @@ export function UseAIProvider({
       throw error;
     }
   }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
+
+  const handleSendMessage = useCallback(async (...args: Parameters<typeof startRun>) => {
+    sendingRef.current = true;
+    abortWhenSentRef.current = false;
+    try {
+      await startRun(...args);
+    } finally {
+      sendingRef.current = false;
+    }
+    if (abortWhenSentRef.current) clientRef.current?.abortRun();
+  }, [startRun]);
 
   // ── Message Queue (programmatic sendMessage) ────────────────────────────
 

@@ -33,6 +33,11 @@ export function DefaultComposer({
   const theme = useTheme();
   const strings = useStrings();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inputDisabled = !connected || pendingApprovals.length > 0;
+  const showStop = loading && !!onAbort;
+  // Enter sends during a run. In 'mod-enter' mode there may be no key for it (a phone), so the
+  // send button joins the stop button as soon as there is something to send.
+  const showSend = !showStop || (submitMode === 'mod-enter' && canSend);
 
   // Auto-resize the textarea to its content, up to MAX_TEXTAREA_HEIGHT.
   useEffect(() => {
@@ -107,7 +112,6 @@ export function DefaultComposer({
             key={attachment.id}
             attachment={attachment}
             onRemove={() => onRemoveAttachment(attachment.id)}
-            disabled={loading}
             processingState={attachmentProcessing.get(attachment.id)}
           />
         ))}
@@ -137,7 +141,7 @@ export function DefaultComposer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder}
-          disabled={!connected || loading || pendingApprovals.length > 0}
+          disabled={inputDisabled}
           rows={1}
           style={{
             width: '100%',
@@ -170,13 +174,13 @@ export function DefaultComposer({
               <button
                 data-testid="file-picker-button"
                 onClick={onOpenFilePicker}
-                disabled={!connected || loading || pendingApprovals.length > 0}
+                disabled={inputDisabled}
                 style={{
                   padding: '4px',
                   background: 'transparent',
                   border: `1px solid ${theme.borderColor}`,
                   borderRadius: '50%',
-                  cursor: connected && !loading && pendingApprovals.length === 0 ? 'pointer' : 'not-allowed',
+                  cursor: inputDisabled ? 'not-allowed' : 'pointer',
                   color: theme.secondaryTextColor,
                   display: 'flex',
                   alignItems: 'center',
@@ -184,10 +188,10 @@ export function DefaultComposer({
                   width: '28px',
                   height: '28px',
                   transition: 'all 0.15s',
-                  opacity: connected && !loading && pendingApprovals.length === 0 ? 1 : 0.5,
+                  opacity: inputDisabled ? 0.5 : 1,
                 }}
                 onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                  if (connected && !loading && pendingApprovals.length === 0) {
+                  if (!inputDisabled) {
                     e.currentTarget.style.color = theme.primaryColor;
                     e.currentTarget.style.borderColor = theme.primaryColor;
                   }
@@ -206,44 +210,37 @@ export function DefaultComposer({
             )}
           </div>
 
-          {/* Right side - send / stop button.
-              While loading and a stop handler is wired up, swap in a stop
-              button so the user can interrupt streaming. Disabled when a
-              tool is currently executing — that branch can't be safely
-              cancelled in Phase 1 because the tool's side effects have
-              already run on the client. */}
-          {(() => {
-            if (loading && onAbort) {
-              return (
-                <button
-                  data-testid="chat-stop-button"
-                  className="chat-stop-button"
-                  onClick={onAbort}
-                  disabled={!canAbort}
-                  title={canAbort ? 'Stop generating' : 'Cannot stop while a tool is running'}
-                  aria-label="Stop generating"
-                  style={{
-                    padding: '6px',
-                    background: canAbort ? theme.stopButtonBackground : theme.buttonDisabledBackground,
-                    color: theme.secondaryTextColor,
-                    border: 'none',
-                    borderRadius: '50%',
-                    cursor: canAbort ? 'pointer' : 'not-allowed',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '32px',
-                    height: '32px',
-                    transition: 'all 0.2s',
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
-                </button>
-              );
-            }
-            return (
+          {/* Right side - send button, replaced by a stop button during a run. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {showStop && (
+              <button
+                data-testid="chat-stop-button"
+                className="chat-stop-button"
+                onClick={onAbort}
+                disabled={!canAbort}
+                title={canAbort ? 'Stop generating' : 'Cannot stop while a tool is running'}
+                aria-label="Stop generating"
+                style={{
+                  padding: '6px',
+                  background: canAbort ? theme.stopButtonBackground : theme.buttonDisabledBackground,
+                  color: theme.secondaryTextColor,
+                  border: 'none',
+                  borderRadius: '50%',
+                  cursor: canAbort ? 'pointer' : 'not-allowed',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '32px',
+                  height: '32px',
+                  transition: 'all 0.2s',
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              </button>
+            )}
+            {showSend && (
               <button
                 data-testid="chat-send-button"
                 className="chat-send-button"
@@ -269,8 +266,8 @@ export function DefaultComposer({
                   <polyline points="5 12 12 5 19 12" />
                 </svg>
               </button>
-            );
-          })()}
+            )}
+          </div>
         </div>
       </div>
 
