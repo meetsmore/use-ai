@@ -1,0 +1,37 @@
+packages/client/src/theme/strings.ts
+  s_01717510e9077e::t_76e316c465d36f 46,48
+apps/example/test/multi-chat.e2e.test.ts
+  s_01717510e9077e::t_177343dc5ae5a7 233,240-241
+packages/client/src/components/chatSlots/types.ts
+  s_01717510e9077e::t_76e316c465d36f 135-138,140-145
+packages/client/src/components/chatSlots/DefaultComposer.test.tsx
+  s_01717510e9077e::t_177343dc5ae5a7 1-121
+packages/client/src/providers/useAIProvider.forwardedPropsProvider.test.tsx
+  s_01717510e9077e::t_177343dc5ae5a7 1304,1328,1330,1336,1342
+packages/client/src/components/UseAIChat.test.tsx
+  s_01717510e9077e::t_0cb38d7bcd7377 82,88,94,100
+packages/client/src/components/UseAIChatPanel.tsx
+  s_01717510e9077e::t_76e316c465d36f 71,324-325,328-331,474
+packages/client/src/components/chatSlots/DefaultComposer.tsx
+  s_01717510e9077e::t_0cb38d7bcd7377 113
+  s_01717510e9077e::t_76e316c465d36f 1,3,11-24,30,51,94,99-112,114-115,117,120-123,129-152,162-164,168,170,190,194,201,211,215-216,222-260,264-277
+  s_01717510e9077e::t_bacbc5769ae7f5 52-57,165,199,203,205,208
+README.md
+  s_01717510e9077e::t_05b005ad9b680f 850-853
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ffaa2020a9673603bacf868eb2ce929d09a5954d",
+  "prompts": {},
+  "sessions": {
+    "s_01717510e9077e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "374f0ba1-6f39-44bc-b93b-f5dce7630662",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
