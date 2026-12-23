@@ -60,6 +60,14 @@ describe('table in an answer', () => {
     expect(writeText.mock.calls).toEqual([['Item\tPrice\nWiring E-1\t16,500\nPanel pic\t']]);
   });
 
+  test('copies what a cell shows: HTML as written, and no footnote number', async () => {
+    const { getByTestId } = renderTable({}, '| a |\n| - |\n| 16,500[^1] |\n| List<String> |\n\n[^1]: Tax included');
+
+    await act(async () => void fireEvent.click(getByTestId('table-copy-button')));
+
+    expect(writeText.mock.calls).toEqual([['a\n16,500\nList<String>']]);
+  });
+
   test('downloads CSV from the menu and closes it', async () => {
     const { openMenu, choose, queryByRole } = renderTable();
     expect(queryByRole('menu')).toBeNull();

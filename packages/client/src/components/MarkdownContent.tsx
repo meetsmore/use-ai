@@ -17,12 +17,15 @@ interface HastNode {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; alt?: unknown };
+  properties?: { className?: unknown; alt?: unknown; dataFootnoteRef?: unknown };
   children?: HastNode[];
 }
 
 function textOf(node: HastNode): string {
-  if (node.type === 'text') return node.value ?? '';
+  // Raw HTML is shown as the text it is written as.
+  if (node.type === 'text' || node.type === 'raw') return node.value ?? '';
+  // The number of a footnote would read as part of the value: `16,500[^1]` as 16,5001.
+  if (node.properties?.dataFootnoteRef) return '';
   if (node.tagName === 'img') return typeof node.properties?.alt === 'string' ? node.properties.alt : '';
   return (node.children ?? []).map(textOf).join('');
 }
