@@ -233,7 +233,8 @@ export interface ChatPanelProps {
   /** Callback when a message is sent */
   onSendMessage: (message: string) => void;
   /**
-   * Aborts the in-flight run. No-op when no run is active.
+   * Aborts the in-flight run. While a message is still being prepared, its run is aborted as
+   * soon as it is sent. No-op when nothing is in progress.
    * Use this to wire a "stop" button while `loading` is true.
    */
   onAbort: () => void;
@@ -241,6 +242,16 @@ export interface ChatPanelProps {
   messages: PersistedMessage[];
   /** Whether the AI is currently processing */
   loading: boolean;
+  /**
+   * Whether the run in progress belongs to the chat on screen. Pass it on, with
+   * `currentChatId` and `preparingAttachments`, when rendering `UseAIChatPanel`: it stops only
+   * a run of that chat.
+   */
+  loadingInCurrentChat?: boolean;
+  /** Id of the chat on screen */
+  currentChatId?: string | null;
+  /** Whether attachments of the message just sent are still processed or uploaded, before its run starts */
+  preparingAttachments?: boolean;
   /** Whether the client is connected to the server */
   connected: boolean;
   /** The in-flight answer split into ordered parts; empty between runs */
@@ -554,6 +565,7 @@ export function UseAIProvider({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [messages, setMessages] = useState<PersistedMessage[]>([]);
   const [fileProcessingState, setFileProcessingState] = useState<FileProcessingState | null>(null);
+  const [preparingAttachments, setPreparingAttachments] = useState(false);
 
   const handleSetChatOpen = useCallback((open: boolean) => {
     setIsChatOpen(open);
@@ -730,13 +742,18 @@ export function UseAIProvider({
 
   // ── Abort ───────────────────────────────────────────────────────────────
 
+  // A send has no run to abort until its attachments are processed and the prompt is sent.
+  // An abort in that time marks the sends in progress and is applied as soon as their run exists.
+  const sendsInProgressRef = useRef(new Set<{ aborted: boolean }>());
+
   const abortRun = useCallback(() => {
+    sendsInProgressRef.current.forEach(send => { send.aborted = true; });
     clientRef.current?.abortRun();
   }, []);
 
   // ── Message Sending ─────────────────────────────────────────────────────
 
-  const handleSendMessage = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
+  const startRun = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
     if (!clientRef.current) return;
 
     serverEvents.clearStreamingParts();
@@ -767,6 +784,7 @@ export function UseAIProvider({
 
     if (attachments && attachments.length > 0) {
       serverEvents.setLoading(true);
+      setPreparingAttachments(true);
 
       let fileContent: MultimodalContent[];
       try {
@@ -783,6 +801,7 @@ export function UseAIProvider({
         throw error;
       } finally {
         setFileProcessingState(null);
+        setPreparingAttachments(false);
       }
 
       // Persist the transformed text alongside attachment metadata so the
@@ -835,6 +854,17 @@ export function UseAIProvider({
       throw error;
     }
   }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
+
+  const handleSendMessage = useCallback(async (...args: Parameters<typeof startRun>) => {
+    const send = { aborted: false };
+    sendsInProgressRef.current.add(send);
+    try {
+      await startRun(...args);
+    } finally {
+      sendsInProgressRef.current.delete(send);
+    }
+    if (send.aborted) clientRef.current?.abortRun();
+  }, [startRun]);
 
   // ── Message Queue (programmatic sendMessage) ────────────────────────────
 
@@ -913,6 +943,7 @@ export function UseAIProvider({
     suggestions: promptState.aggregatedSuggestions,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    preparingAttachments,
     history: {
       currentId: chatManagement.displayedChatId,
       create: chatManagement.createNewChat,
@@ -988,6 +1019,7 @@ export function UseAIProvider({
     onAgentChange: setAgent,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    preparingAttachments,
     commands,
     onSaveCommand: saveCommand,
     enabledFeatures,
@@ -1026,6 +1058,9 @@ export function UseAIProvider({
         onAbort={abortRun}
         messages={messages}
         loading={serverEvents.loading}
+        loadingInCurrentChat={loadingInCurrentChat}
+        currentChatId={chatManagement.displayedChatId}
+        preparingAttachments={preparingAttachments}
         connected={connected}
         streamingParts={effectiveStreamingParts}
         streamingMessageId={effectiveStreamingMessageId}

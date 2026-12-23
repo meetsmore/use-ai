@@ -12,8 +12,6 @@ export interface FileChipProps {
   attachment: FileAttachment;
   /** Callback when the remove button is clicked */
   onRemove: () => void;
-  /** Whether the chip is disabled (e.g., during sending) */
-  disabled?: boolean;
   /** Processing state for this file (for transformation progress) */
   processingState?: FileProcessingState;
 }
@@ -53,7 +51,7 @@ function truncateFilename(name: string, maxLength: number = 20): string {
  * - Has a remove button (×)
  * - Shows processing overlay with spinner or progress bar
  */
-export function FileChip({ attachment, onRemove, disabled, processingState }: FileChipProps) {
+export function FileChip({ attachment, onRemove, processingState }: FileChipProps) {
   const theme = useTheme();
   const { file, preview } = attachment;
   const isImage = file.type.startsWith('image/');
@@ -129,21 +127,21 @@ export function FileChip({ attachment, onRemove, disabled, processingState }: Fi
       <button
         data-testid="file-chip-remove"
         onClick={onRemove}
-        disabled={disabled || isProcessing}
+        disabled={isProcessing}
         style={{
           background: 'transparent',
           border: 'none',
           padding: '2px 4px',
-          cursor: disabled || isProcessing ? 'not-allowed' : 'pointer',
+          cursor: isProcessing ? 'not-allowed' : 'pointer',
           color: theme.placeholderTextColor,
           fontSize: '16px',
           lineHeight: 1,
           borderRadius: '4px',
           transition: 'all 0.15s',
-          opacity: disabled || isProcessing ? 0.5 : 1,
+          opacity: isProcessing ? 0.5 : 1,
         }}
         onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-          if (!disabled && !isProcessing) {
+          if (!isProcessing) {
             e.currentTarget.style.background = theme.borderColor;
             e.currentTarget.style.color = theme.textColor;
           }

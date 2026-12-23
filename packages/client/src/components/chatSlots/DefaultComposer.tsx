@@ -49,7 +49,11 @@ export function DefaultComposer({
   const strings = useStrings();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [focused, setFocused] = useState(false);
-  const inputDisabled = !connected || loading || pendingApprovals.length > 0;
+  const inputDisabled = !connected || pendingApprovals.length > 0;
+  const showStop = loading && !!onAbort;
+  // Enter sends during a run. In 'mod-enter' mode there may be no key for it (a phone), so the
+  // send button joins the stop button as soon as there is something to send.
+  const showSend = !showStop || (submitMode === 'mod-enter' && canSend);
 
   // Disabling a focused textarea takes its focus away without a blur event.
   useEffect(() => {
@@ -143,7 +147,6 @@ export function DefaultComposer({
                 key={attachment.id}
                 attachment={attachment}
                 onRemove={() => onRemoveAttachment(attachment.id)}
-                disabled={loading}
                 processingState={attachmentProcessing.get(attachment.id)}
               />
             ))}
@@ -220,45 +223,48 @@ export function DefaultComposer({
             )}
           </div>
 
-          {/* Right side - send button, replaced by a stop button during a run */}
-          {loading && onAbort ? (
-            <button
-              data-testid="chat-stop-button"
-              className="chat-stop-button"
-              onClick={onAbort}
-              disabled={!canAbort}
-              title={canAbort ? 'Stop generating' : 'Cannot stop while a tool is running'}
-              aria-label="Stop generating"
-              style={{
-                ...BUTTON_STYLE,
-                background: canAbort ? theme.stopButtonBackground : theme.buttonDisabledBackground,
-                color: theme.textColor,
-                cursor: canAbort ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                <rect x="6" y="6" width="12" height="12" rx="1" />
-              </svg>
-            </button>
-          ) : (
-            <button
-              data-testid="chat-send-button"
-              className="chat-send-button"
-              onClick={onSend}
-              disabled={!canSend}
-              style={{
-                ...BUTTON_STYLE,
-                background: canSend ? theme.primaryColor : theme.buttonDisabledBackground,
-                color: canSend ? 'white' : theme.secondaryTextColor,
-                cursor: canSend ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="12" y1="19" x2="12" y2="5" />
-                <polyline points="5 12 12 5 19 12" />
-              </svg>
-            </button>
-          )}
+          {/* Right side - send button, stop button during a run, or both (see showSend) */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {showStop && (
+              <button
+                data-testid="chat-stop-button"
+                className="chat-stop-button"
+                onClick={onAbort}
+                disabled={!canAbort}
+                title={canAbort ? 'Stop generating' : 'Cannot stop while a tool is running'}
+                aria-label="Stop generating"
+                style={{
+                  ...BUTTON_STYLE,
+                  background: canAbort ? theme.stopButtonBackground : theme.buttonDisabledBackground,
+                  color: theme.textColor,
+                  cursor: canAbort ? 'pointer' : 'not-allowed',
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                  <rect x="6" y="6" width="12" height="12" rx="1" />
+                </svg>
+              </button>
+            )}
+            {showSend && (
+              <button
+                data-testid="chat-send-button"
+                className="chat-send-button"
+                onClick={onSend}
+                disabled={!canSend}
+                style={{
+                  ...BUTTON_STYLE,
+                  background: canSend ? theme.primaryColor : theme.buttonDisabledBackground,
+                  color: canSend ? 'white' : theme.secondaryTextColor,
+                  cursor: canSend ? 'pointer' : 'not-allowed',
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5" />
+                  <polyline points="5 12 12 5 19 12" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

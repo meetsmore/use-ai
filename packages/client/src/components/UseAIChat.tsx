@@ -87,6 +87,8 @@ export interface ChatUIContextValue {
   enabledFeatures?: EnabledFeatures;
   /** File processing state for send-time transformations (e.g., OCR) */
   fileProcessing: FileProcessingState | null;
+  /** Whether attachments of the message just sent are still processed or uploaded, before its run starts */
+  preparingAttachments?: boolean;
   /** UI state for floating chat */
   ui: {
     /** Whether the floating chat is open */
@@ -241,6 +243,7 @@ export function UseAIChat({ floating = false, submitMode, components }: UseAICha
     onAgentChange: ctx.agents.set,
     fileUploadConfig: ctx.fileUploadConfig,
     fileProcessing: ctx.fileProcessing,
+    preparingAttachments: ctx.preparingAttachments,
     commands: ctx.commands.list,
     onSaveCommand: ctx.commands.save,
     enabledFeatures: ctx.enabledFeatures,

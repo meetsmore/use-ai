@@ -58,18 +58,18 @@ const PROVISIONAL_CREATED_AT = new Date(0);
 export interface UseAIChatPanelProps {
   onSendMessage: (message: string, attachments?: FileAttachment[]) => void;
   /**
-   * Aborts the in-flight run. When provided and `loading` is true (and no
-   * tool is currently executing), the send button switches to a "stop"
-   * button that calls this. Without `onAbort` the button stays disabled
-   * during loading.
+   * Aborts the in-flight run. When provided and `loading` is true, the send
+   * button switches to a "stop" button that calls this, and sending a message
+   * during a run of the chat on screen calls it first. The message is sent once
+   * `loading` is false. Without `onAbort` nothing can be sent during loading.
    */
   onAbort?: () => void;
   messages: Message[];
   loading: boolean;
   /**
    * Whether the in-flight run belongs to the chat on screen. The pending
-   * indicator and the "Thinking..." status show only then; sending stays
-   * blocked by `loading`. Defaults to `loading`.
+   * indicator and the "Thinking..." status show only then; a run of
+   * another chat blocks sending until it ends. Defaults to `loading`.
    */
   loadingInCurrentChat?: boolean;
   connected: boolean;
@@ -103,6 +103,12 @@ export interface UseAIChatPanelProps {
   fileUploadConfig?: FileUploadConfig;
   /** File processing state for send-time transformations (e.g., OCR) */
   fileProcessing?: FileProcessingState | null;
+  /**
+   * Whether attachments of the message just sent are still processed or uploaded. Its run has not
+   * started, so there is no answer to stop yet and the next message cannot be sent.
+   * @default false
+   */
+  preparingAttachments?: boolean;
   commands?: SavedCommand[];
   onSaveCommand?: (name: string, text: string) => Promise<string>;
   /**
@@ -174,6 +180,7 @@ export function UseAIChatPanel({
   onAgentChange,
   fileUploadConfig,
   fileProcessing,
+  preparingAttachments = false,
   commands = [],
   onSaveCommand,
   enabledFeatures,
@@ -238,6 +245,10 @@ export function UseAIChatPanel({
     : displayMessages;
 
   const [input, setInput] = useState('');
+  // Set while a send waits for the run it stopped to end. The message stays in the input until
+  // then, so it is still there when it cannot be sent after all. Edits are ignored meanwhile:
+  // what is sent is what the user confirmed.
+  const [sendAfterStop, setSendAfterStop] = useState<{ chatId: string | null | undefined } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [displayedSuggestions, setDisplayedSuggestions] = useState<string[]>([]);
 
@@ -259,14 +270,16 @@ export function UseAIChatPanel({
   } = useFileUpload({
     getCurrentChat: onGetChat ?? (async () => null),
     config: fileUploadConfig,
-    disabled: loading,
+    disabled: !!sendAfterStop || pendingApprovals.length > 0,
     resetDependency: currentChatId,
   });
 
   // Slash commands hook
   const slashCommands = useSlashCommands({
     commands,
-    onCommandSelect: (text) => setInput(text),
+    onCommandSelect: (text) => {
+      if (!sendAfterStop) setInput(text);
+    },
     onSaveCommand,
     onRenameCommand,
     onDeleteCommand,
@@ -288,18 +301,52 @@ export function UseAIChatPanel({
     setDisplayedSuggestions(shuffled.slice(0, 4));
   }, [messages.length, suggestions]);
 
-  const handleSend = () => {
-    // Allow sending if there's text or attachments
-    const hasContent = input.trim() || attachments.length > 0;
-    if (!hasContent || !connected || loading) return;
+  // A run of the chat on screen can be stopped to send the next message. A run of another chat
+  // is left alone. While the attachments of the previous message are prepared there is no run
+  // to stop yet, and the wait for one could be long.
+  const canStopToSend = loadingInCurrentChat && !!onAbort && !sendAfterStop && !preparingAttachments;
+  const canSend = !!(
+    connected &&
+    (!loading || canStopToSend) &&
+    pendingApprovals.length === 0 &&
+    (input.trim() || attachments.length > 0)
+  );
 
+  const sendInput = () => {
     onSendMessage(input, attachments.length > 0 ? attachments : undefined);
     setInput('');
     clearAttachments();
     slashCommands.closeAutocomplete();
   };
 
+  const handleSend = () => {
+    if (!canSend) return;
+    if (loading) {
+      setSendAfterStop({ chatId: currentChatId });
+      onAbort?.();
+      return;
+    }
+    sendInput();
+  };
+
+  // Sends the waiting message once the stopped run has ended. `loading` turns false only after
+  // the stopped answer is in the chat, so the new message comes after it.
+  useEffect(() => {
+    if (!sendAfterStop) return;
+    const chatChanged = sendAfterStop.chatId !== currentChatId;
+    if (loading && !chatChanged) return;
+    setSendAfterStop(null);
+    if (!chatChanged && canSend) sendInput();
+  }, [sendAfterStop, loading, currentChatId]);
+
+  // The stop button also calls off a send that waits for the run to end.
+  const handleAbort = onAbort && (() => {
+    setSendAfterStop(null);
+    onAbort();
+  });
+
   const handleInputValueChange = (value: string) => {
+    if (sendAfterStop) return;
     setInput(value);
     slashCommands.handleInputChange(value);
   };
@@ -329,12 +376,6 @@ export function UseAIChatPanel({
   const composerPlaceholder = !connected
     ? strings.input.connectingPlaceholder
     : composerStatus ?? strings.input.placeholder;
-  const canSend = !!(
-    connected &&
-    !loading &&
-    pendingApprovals.length === 0 &&
-    (input.trim() || attachments.length > 0)
-  );
   const canAbort = loading && !!onAbort;
 
   return (
@@ -480,9 +521,11 @@ export function UseAIChatPanel({
           pendingApprovals,
           onInputChange: handleInputValueChange,
           onSend: handleSend,
-          onAbort,
+          onAbort: handleAbort,
           onOpenFilePicker: openFilePicker,
-          onRemoveAttachment: removeAttachment,
+          onRemoveAttachment: (attachmentId) => {
+            if (!sendAfterStop) removeAttachment(attachmentId);
+          },
           onAddFiles: handleFiles,
           submitMode,
           attachmentProcessing: fileProcessingState,
