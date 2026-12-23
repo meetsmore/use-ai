@@ -1,0 +1,21 @@
+packages/client/src/components/chatSlots/DefaultComposer.test.tsx
+  s_01717510e9077e::t_05e733ee0090ad 120-134
+packages/client/src/components/chatSlots/DefaultComposer.tsx
+  s_01717510e9077e::t_bdf706464fdd82 120,271-272,274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4c710dd70ecc5355ad8354564337be41d3505aa",
+  "prompts": {},
+  "sessions": {
+    "s_01717510e9077e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "374f0ba1-6f39-44bc-b93b-f5dce7630662",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
