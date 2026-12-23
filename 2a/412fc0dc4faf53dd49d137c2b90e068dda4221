@@ -1,0 +1,23 @@
+packages/client/src/utils/tableExport.test.ts
+  s_d05040081743e8::t_2ad7704d784931 33-41,45-46,49-53,55
+packages/client/src/utils/tableExport.ts
+  s_d05040081743e8::t_2ad7704d784931 3-4,6-7,15
+README.md
+  s_d05040081743e8::t_2ad7704d784931 957-959
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2a412fc0dc4faf53dd49d137c2b90e068dda4221",
+  "prompts": {},
+  "sessions": {
+    "s_d05040081743e8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f13cb8b-f97d-421c-8a7a-16bde0dea5bb",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
