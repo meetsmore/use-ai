@@ -1,0 +1,41 @@
+packages/client/src/components/chatSlots/DefaultMessage.test.tsx
+  s_ee205efd1b4a05::t_859cd471d657e9 2-3,5-6,60-164
+packages/client/src/hooks/useSlashCommands.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 358
+  s_ee205efd1b4a05::t_859cd471d657e9 387
+packages/client/src/components/chatSlots/AnswerPlaceholder.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 1-41
+packages/client/src/components/chatSlots/FeedbackButton.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 50-52,74-75
+packages/client/src/components/CopyButton.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 1-74
+packages/client/src/theme/strings.ts
+  s_ee205efd1b4a05::t_c9b905d97977cd 120-127
+packages/client/src/theme/theme.ts
+  s_ee205efd1b4a05::t_859cd471d657e9 19
+packages/client/src/components/FileChip.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 228,230,232-236,239-243
+packages/client/src/components/chatSlots/DefaultPendingIndicator.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 3,7-8,14-15,17-35,37-40
+packages/client/src/components/CopyButton.test.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 1-72
+packages/client/src/components/chatSlots/DefaultMessage.tsx
+  s_ee205efd1b4a05::t_c9b905d97977cd 11-12,18-32,45-47,53-58,60,87-109,117,122-132,136-137,140,156-157,178-181,198,204-205,209,213,216-218,225-258,260
+  s_ee205efd1b4a05::t_859cd471d657e9 219-222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ce3c27ee6821037438460c27081026aab9b32cbf",
+  "prompts": {},
+  "sessions": {
+    "s_ee205efd1b4a05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "868de1e6-f170-439d-ad8b-8c4f9330b81b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
