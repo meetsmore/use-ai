@@ -1,7 +1,8 @@
 import React from 'react';
 import ReactMarkdown, { uriTransformer } from 'react-markdown';
 import type { Components } from 'react-markdown';
-import { MarkdownSpan, rehypeStreamingCursor } from './StreamingCursor';
+import { MarkdownSpan } from './StreamingCursor';
+import { rehypeStreamingCursor } from './rehypeStreamingCursor';
 import remarkGfm from 'remark-gfm';
 import { useChatRenderers, type ChatCodeBlockRendererProps } from './chatRenderers';
 

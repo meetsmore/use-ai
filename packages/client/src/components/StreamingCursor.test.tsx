@@ -36,7 +36,7 @@ describe('streaming cursor position', () => {
     ['a table row that is only partly written', '| a | b |\n| - | - |\n| 1', 'ab1|', 'td'],
     ['a quote', '> quoted', 'quoted|', 'p'],
     ['the text after a footnote', 'A[^1]\n\n[^1]: note\n\nmore', 'A1\nmore|\nFootnotes\nnote ↩', 'p'],
-    ['a footnote that is written last', 'A[^2] B[^1]\n\n[^1]: one\n\n[^2]: two', 'A1 B2\nFootnotes\ntwo |↩\none ↩', 'p'],
+    ['the body even when a footnote is written last', 'A[^2] B[^1]\n\n[^1]: one\n\n[^2]: two', 'A1 B2|\nFootnotes\ntwo ↩\none ↩', 'p'],
     ['a list item that has no text yet', '- one\n-', 'one|', 'li'],
   ];
   for (const [name, content, text, parent] of cases) {
