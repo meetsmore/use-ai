@@ -1,0 +1,19 @@
+packages/client/src/theme/theme.ts
+  s_ee205efd1b4a05::t_b1f37ed4a1eb9d 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d63405695a69fac90c6568cc2b7dec2d5d33c867",
+  "prompts": {},
+  "sessions": {
+    "s_ee205efd1b4a05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "868de1e6-f170-439d-ad8b-8c4f9330b81b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
