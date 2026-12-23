@@ -2,13 +2,15 @@ import React from 'react';
 import { useStrings, useTheme } from '../../theme';
 import { groupChatsByDate } from '../../utils/chatDateGroups';
 import type { Chat } from '../../providers/chatRepository/types';
-import { HeaderIconButton, PlusIcon } from './HeaderIconButton';
+import { HeaderIconButton, PlusIcon, TrashIcon } from './HeaderIconButton';
 
 interface ChatHistoryMenuProps {
   chats: Array<Omit<Chat, 'messages'>>;
   currentChatId: string | null;
   /** Whether the open chat has no messages yet. */
   currentChatEmpty: boolean;
+  /** Disables every action, while a chat is being deleted. */
+  disabled: boolean;
   onLoadChat: (chatId: string) => void;
   onDeleteChat?: (chatId: string) => void;
   onNewChat?: () => void;
@@ -19,6 +21,7 @@ export function ChatHistoryMenu({
   chats,
   currentChatId,
   currentChatEmpty,
+  disabled,
   onLoadChat,
   onDeleteChat,
   onNewChat,
@@ -29,7 +32,9 @@ export function ChatHistoryMenu({
   return (
     <div
       data-testid="chat-history-menu"
+      aria-busy={disabled}
       style={{
+        opacity: disabled ? 0.6 : 1,
         position: 'absolute',
         top: '100%',
         right: '8px',
@@ -77,6 +82,7 @@ export function ChatHistoryMenu({
                   <button
                     type="button"
                     aria-current={isOpenChat ? 'true' : undefined}
+                    disabled={disabled}
                     onClick={() => onLoadChat(chat.id)}
                     style={{
                       flex: 1,
@@ -89,7 +95,7 @@ export function ChatHistoryMenu({
                       border: 'none',
                       fontFamily: 'inherit',
                       textAlign: 'left',
-                      cursor: 'pointer',
+                      cursor: disabled ? 'default' : 'pointer',
                     }}
                   >
                     <span
@@ -122,11 +128,10 @@ export function ChatHistoryMenu({
                     <HeaderIconButton
                       testId="delete-chat-button"
                       label={strings.header.deleteChat}
+                      disabled={disabled}
                       onClick={() => onDeleteChat(chat.id)}
                     >
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path d="M2 4H14M6.5 7V11M9.5 7V11M3 4L4 13C4 13.5304 4.21071 14.0391 4.58579 14.4142C4.96086 14.7893 5.46957 15 6 15H10C10.5304 15 11.0391 14.7893 11.4142 14.4142C11.7893 14.0391 12 13.5304 12 13L13 4M5.5 4V2.5C5.5 2.23478 5.60536 1.98043 5.79289 1.79289C5.98043 1.60536 6.23478 1.5 6.5 1.5H9.5C9.76522 1.5 10.0196 1.60536 10.2071 1.79289C10.3946 1.98043 10.5 2.23478 10.5 2.5V4" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"/>
-                      </svg>
+                      <TrashIcon />
                     </HeaderIconButton>
                   ))}
                 </div>
@@ -140,6 +145,7 @@ export function ChatHistoryMenu({
         <button
           type="button"
           data-testid="chat-history-new-chat-button"
+          disabled={disabled}
           onClick={onNewChat}
           style={{
             width: '100%',
@@ -153,7 +159,7 @@ export function ChatHistoryMenu({
             fontFamily: 'inherit',
             fontSize: '12px',
             color: theme.primaryColor,
-            cursor: 'pointer',
+            cursor: disabled ? 'default' : 'pointer',
           }}
         >
           <PlusIcon size={16} />

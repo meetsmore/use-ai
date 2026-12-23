@@ -212,21 +212,24 @@ export function useChatManagement({
     await repository.deleteChat(chatId);
 
     // `messages` belongs to the displayed chat, which is not currentChatId while another chat is
-    // open for viewing. Deleting a chat that is not displayed must not clear the screen.
-    if ((pendingChatId || currentChatId) === chatId) {
+    // open for viewing. Deleting a chat that is not displayed must not clear the screen. The refs
+    // are read after the wait, because the user may have opened another chat meanwhile.
+    const activeChatId = currentChatIdSnapshot.current;
+    const viewedChatId = pendingChatIdSnapshot.current;
+    if ((viewedChatId || activeChatId) === chatId) {
       setMessages([]);
     }
 
-    if (currentChatId === chatId) {
+    if (activeChatId === chatId) {
       setCurrentChatId(null);
     }
 
-    if (pendingChatId === chatId) {
+    if (viewedChatId === chatId) {
       setPendingChatId(null);
     }
 
     logger.debug('[ChatManagement] Deleted chat:', chatId);
-  }, [currentChatId, pendingChatId, repository, setMessages]);
+  }, [repository, setMessages]);
 
   /** Lists all available chats. */
   const listChats = useCallback(async (): Promise<Array<Omit<Chat, 'messages'>>> => {

@@ -39,8 +39,8 @@ describe('UseAIProvider — deleting a chat', () => {
     localStorage.clear();
   });
 
-  test('keeps the displayed chat when the chat used before it is deleted', async () => {
-    const repository = new LocalStorageChatRepository();
+  /** Starts the provider with two chats; it opens one of them, `started`. */
+  async function startWithTwoChats(repository: LocalStorageChatRepository) {
     const addChat = async (text: string) => {
       const id = await repository.createChat({ title: text });
       const stored = (await repository.loadChat(id))!;
@@ -58,14 +58,41 @@ describe('UseAIProvider — deleting a chat', () => {
     );
     await waitFor(() => expect(chat.messages).toHaveLength(1));
 
-    // The provider starts in one chat; open the other one, without sending anything in it.
     const started = chat.history.currentId!;
-    const opened = started === first ? second : first;
-    await act(async () => { await chat.history.load(opened); });
+    const other = started === first ? second : first;
+    return { started, other, otherText: other === first ? 'first' : 'second' };
+  }
+
+  test('keeps the displayed chat when the chat used before it is deleted', async () => {
+    const repository = new LocalStorageChatRepository();
+    const { started, other, otherText } = await startWithTwoChats(repository);
+
+    await act(async () => { await chat.history.load(other); });
     await act(async () => { await chat.history.delete(started); });
 
-    expect(chat.history.currentId).toBe(opened);
-    expect(chat.messages.map((message) => message.content)).toEqual([opened === first ? 'first' : 'second']);
+    expect(chat.history.currentId).toBe(other);
+    expect(chat.messages.map((message) => message.content)).toEqual([otherText]);
     expect(await repository.loadChat(started)).toBeNull();
+  });
+
+  test('keeps a chat that was opened while the delete was being saved', async () => {
+    let finishDelete = () => {};
+    class SlowDeleteRepository extends LocalStorageChatRepository {
+      async deleteChat(id: string) {
+        await new Promise<void>((resolve) => { finishDelete = resolve; });
+        await super.deleteChat(id);
+      }
+    }
+    const { started, other, otherText } = await startWithTwoChats(new SlowDeleteRepository());
+
+    const deleting = chat.history.delete(started);
+    await act(async () => { await chat.history.load(other); });
+    await act(async () => {
+      finishDelete();
+      await deleting;
+    });
+
+    expect(chat.history.currentId).toBe(other);
+    expect(chat.messages.map((message) => message.content)).toEqual([otherText]);
   });
 });

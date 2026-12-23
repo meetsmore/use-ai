@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterEach, beforeEach, describe, test, expect, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { StringsContext, defaultStrings } from '../../theme';
 import type { Chat, PersistedMessage } from '../../providers/chatRepository/types';
@@ -131,6 +131,50 @@ describe('DefaultHeader', () => {
     await waitFor(() => expect(menu.queryByText('Open chat')).toBeNull());
     expect(header.onDeleteChat.mock.calls).toEqual([['open']]);
     expect(header.onNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks every other action until the delete is done', async () => {
+    let finishDelete = () => {};
+    const onDeleteChat = mock((_chatId: string) => new Promise<void>((resolve) => { finishDelete = resolve; }));
+    const header = renderHeader({ onDeleteChat });
+    const menu = await openHistory(header);
+
+    fireEvent.click(row(menu, 'Open chat').getByTestId('delete-chat-button'));
+    await waitFor(() => expect(header.getByTestId('new-chat-button')).toBeDisabled());
+    fireEvent.click(menu.getByText('Last week'));
+    fireEvent.click(row(menu, 'Open chat').getByTestId('delete-chat-button'));
+    fireEvent.click(header.getByTestId('chat-history-new-chat-button'));
+    expect(header.onLoadChat).not.toHaveBeenCalled();
+    expect(header.onNewChat).not.toHaveBeenCalled();
+    expect(onDeleteChat).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishDelete());
+    expect(header.onNewChat).toHaveBeenCalledTimes(1);
+    expect(header.getByTestId('new-chat-button')).toBeEnabled();
+  });
+
+  test('drops the row of a deleted chat even when creating the replacement fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const header = renderHeader({ onNewChat: mock(async () => { throw new Error('offline'); }) });
+    const menu = await openHistory(header);
+
+    fireEvent.click(row(menu, 'Open chat').getByTestId('delete-chat-button'));
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled());
+    errorSpy.mockRestore();
+    expect(menu.queryByText('Open chat')).toBeNull();
+    expect(menu.getByText('Last week')).toBeInTheDocument();
+    expect(header.getByTestId('new-chat-button')).toBeEnabled();
+  });
+
+  test('keeps the delete button in the header when there is no history', async () => {
+    const header = renderHeader({ onListChats: undefined });
+
+    expect(header.queryByTestId('chat-history-dropdown-button')).toBeNull();
+    fireEvent.click(header.getByTestId('delete-chat-button'));
+
+    await waitFor(() => expect(header.onNewChat).toHaveBeenCalledTimes(1));
+    expect(header.onDeleteChat.mock.calls).toEqual([['open']]);
   });
 
   test('deletes nothing when the confirmation is declined', async () => {
