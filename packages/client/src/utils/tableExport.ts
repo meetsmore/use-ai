@@ -13,16 +13,19 @@ const SIGNED_VALUE = new RegExp(
   'iu',
 );
 
+/** A cell that starts with `@` and is only a name, such as `@name` or `@scope/pkg`. */
+const AT_NAME = /^[@＠][\p{L}\p{N}\s_./-]*$/u;
+
 /**
- * Whether a spreadsheet would run the cell as a formula: anything after `=`, a
- * function call or DDE command after `@`, and anything but a value after `+` or `-`.
+ * Whether a spreadsheet would run the cell as a formula: anything after `=`, anything
+ * but a name after `@`, and anything but a value after `+` or `-`.
  * The last one also covers `+81-90-0000-0000`, which becomes a negative number, and
  * `- none`, which becomes an error. The full-width forms count too, since a Japanese
  * Excel reads them the same way.
  */
 function isFormula(cell: string): boolean {
   return /^[=＝]/.test(cell)
-    || /^[@＠].*[(（|｜]/s.test(cell)
+    || (/^[@＠]/.test(cell) && !AT_NAME.test(cell))
     || (/^[+\-＋－]/.test(cell) && !SIGNED_VALUE.test(cell));
 }
 
