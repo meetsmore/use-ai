@@ -79,26 +79,25 @@ describe('UseAIChat', () => {
       streamingParts: [{ kind: 'reasoning', text: 'First thought...' }],
     });
 
-    const { getByTestId, getByText } = render(
+    const { getByTestId } = render(
       <__UseAIChatContext.Provider value={ctx}>
         <UseAIChat />
       </__UseAIChatContext.Provider>
     );
 
-    expect(getByTestId('thinking-toggle')).toBeInTheDocument();
-    expect(getByText('Thinking...')).toBeInTheDocument();
+    expect(getByTestId('thinking-toggle')).toHaveTextContent('Thinking...');
   });
 
   test('says in the composer when the block on sending comes from another chat', () => {
     const ctx = createContextValue({ loading: true, loadingInCurrentChat: false });
 
-    const { getByPlaceholderText } = render(
+    const { getByTestId } = render(
       <__UseAIChatContext.Provider value={ctx}>
         <UseAIChat />
       </__UseAIChatContext.Provider>
     );
 
-    expect(getByPlaceholderText('A reply is in progress in another chat...')).toBeInTheDocument();
+    expect(getByTestId('chat-status')).toHaveTextContent('A reply is in progress in another chat...');
   });
 
   // Without the id the streaming bubble and the persisted one are different

@@ -43,9 +43,9 @@ export const defaultStrings = {
     placeholder: 'Type a message...',
     /** Input placeholder when connecting */
     connectingPlaceholder: 'Connecting...',
-    /** Loading indicator text */
+    /** Status shown above the input while the AI is working */
     thinking: 'Thinking',
-    /** Input placeholder in a chat without a run of its own while another chat's reply is in progress */
+    /** Status shown above the input in a chat without a run of its own while another chat's reply is in progress */
     busyInOtherChat: 'A reply is in progress in another chat',
     /** File processing indicator text (shown during file transformation like OCR) */
     processingFile: 'Processing file...',

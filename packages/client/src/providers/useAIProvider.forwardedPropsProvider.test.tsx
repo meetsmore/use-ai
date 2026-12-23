@@ -1301,7 +1301,7 @@ describe('UseAIProvider pending indicator', () => {
       return null;
     }
 
-    const { container, getByTestId } = render(
+    const { container, queryByTestId } = render(
       <UseAIProvider
         serverUrl="http://localhost:8081"
         chatRepository={new LocalStorageChatRepository()}
@@ -1325,21 +1325,21 @@ describe('UseAIProvider pending indicator', () => {
       await latest.sendMessage!('Hello');
     });
     const pendingBubble = () => container.querySelector('.dots') !== null;
-    const placeholder = () => getByTestId('chat-input').getAttribute('placeholder');
+    const status = () => queryByTestId('chat-status')?.textContent;
     await waitFor(() => expect(pendingBubble()).toBe(true));
-    expect(placeholder()).toBe('Thinking...');
+    expect(status()).toBe('Thinking...');
 
     await act(async () => {
       await latest.chat!.create();
     });
     expect(pendingBubble()).toBe(false);
-    expect(placeholder()).not.toBe('Thinking...');
+    expect(status()).toBe('A reply is in progress in another chat...');
 
     await act(async () => {
       await latest.chat!.load(chatA);
     });
     expect(pendingBubble()).toBe(true);
-    expect(placeholder()).toBe('Thinking...');
+    expect(status()).toBe('Thinking...');
   });
 });
 

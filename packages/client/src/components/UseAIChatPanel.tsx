@@ -68,7 +68,7 @@ export interface UseAIChatPanelProps {
   loading: boolean;
   /**
    * Whether the in-flight run belongs to the chat on screen. The pending
-   * indicator and the "Thinking..." placeholder show only then; a run of
+   * indicator and the "Thinking..." status show only then; a run of
    * another chat blocks sending until it ends. Defaults to `loading`.
    */
   loadingInCurrentChat?: boolean;
@@ -349,13 +349,14 @@ export function UseAIChatPanel({
     };
   };
 
-  const composerPlaceholder = !connected
-    ? strings.input.connectingPlaceholder
+  const composerStatus = !connected || !loading
+    ? null
     : loadingInCurrentChat
       ? `${executingTool?.displayText ?? strings.input.thinking}...`
-      : loading
-        ? `${strings.input.busyInOtherChat}...`
-        : strings.input.placeholder;
+      : `${strings.input.busyInOtherChat}...`;
+  const composerPlaceholder = !connected
+    ? strings.input.connectingPlaceholder
+    : composerStatus ?? strings.input.placeholder;
   const canAbort = loading && !!onAbort;
 
   return (
@@ -492,6 +493,7 @@ export function UseAIChatPanel({
           connected,
           loading,
           placeholder: composerPlaceholder,
+          status: composerStatus,
           canSend,
           canAbort,
           attachments,

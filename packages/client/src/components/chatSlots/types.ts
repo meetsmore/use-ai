@@ -132,7 +132,17 @@ export interface ChatComposerSlotProps extends ChatSlotProps {
   input: string;
   connected: boolean;
   loading: boolean;
+  /**
+   * Text for the empty input. While a reply is in progress it is the same text
+   * as `status`, for a composer that has no other place to show it.
+   */
   placeholder: string;
+  /**
+   * What the chat is doing while a reply is in progress, or null when none is.
+   * The built-in composer shows it in a line above the input.
+   * @example "Thinking..."
+   */
+  status: string | null;
   /**
    * Whether `onSend` does something now. It can be true while `loading` is: `onSend` then stops
    * the run of this chat and sends the message once the run has ended.
