@@ -8,6 +8,8 @@ interface HastNode {
   value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
+  /** Where the node is in the markdown. Missing on nodes that remark adds itself. */
+  position?: { end: { offset?: number } };
 }
 
 const CURSOR_CLASS = 'use-ai-streaming-cursor';
@@ -20,6 +22,8 @@ function placeCursor(parent: HastNode, cursor: HastNode): boolean {
   const children = parent.children ?? [];
   for (let i = children.length - 1; i >= 0; i--) {
     const child = children[i];
+    // Not part of the text being written: see `partBeingWritten`.
+    if (child.properties?.dataFootnotes || child.properties?.dataFootnoteBackref) continue;
     const isInline = child.type !== 'element' || (INLINE_ELEMENTS.has(child.tagName!) && parent.tagName !== 'pre');
     if (!isInline) {
       if (placeCursor(child, cursor)) return true;
@@ -29,6 +33,27 @@ function placeCursor(parent: HastNode, cursor: HastNode): boolean {
     }
   }
   return false;
+}
+
+function endOf(node: HastNode): number {
+  return node.position?.end.offset ?? -1;
+}
+
+/**
+ * Footnotes are drawn at the bottom of the answer wherever the markdown defines
+ * them, so the last thing on screen is not always the last one written. Returns the
+ * footnote that is being written, or the whole answer, whose footnotes
+ * `placeCursor` skips.
+ */
+function partBeingWritten(tree: HastNode): HastNode {
+  const blocks = tree.children ?? [];
+  const footnotes = blocks
+    .find((block) => block.properties?.dataFootnotes)
+    ?.children?.find((child) => child.tagName === 'ol')
+    ?.children?.filter((child) => child.tagName === 'li') ?? [];
+  const bodyEnd = Math.max(...blocks.map(endOf));
+  return footnotes.find((footnote) => endOf(footnote) > bodyEnd
+    && footnotes.every((other) => endOf(other) <= endOf(footnote))) ?? tree;
 }
 
 /**
@@ -61,7 +86,7 @@ export function rehypeStreamingCursor({ streaming }: { streaming: boolean }) {
   return (tree: HastNode) => {
     splitFinalLineBreaks(tree);
     if (!streaming) return;
-    placeCursor(tree, { type: 'element', tagName: 'span', properties: { className: [CURSOR_CLASS] }, children: [] });
+    placeCursor(partBeingWritten(tree), { type: 'element', tagName: 'span', properties: { className: [CURSOR_CLASS] }, children: [] });
   };
 }
 
