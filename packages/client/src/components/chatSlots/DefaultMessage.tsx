@@ -183,7 +183,7 @@ export function DefaultMessage({
           {streaming && !text ? (
             <span className="dots" style={{ opacity: 0.6 }}>...</span>
           ) : (
-            <MarkdownContent content={text} />
+            <MarkdownContent content={text} streaming={streaming} />
           )}
         </>
       ) : (
