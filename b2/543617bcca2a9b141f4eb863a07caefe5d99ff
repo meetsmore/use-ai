@@ -1,0 +1,21 @@
+packages/client/src/components/MarkdownContent.codeBlock.test.tsx
+  s_d05040081743e8::t_a0b4de5b5c7965 94-106
+packages/client/src/components/MarkdownContent.tsx
+  s_d05040081743e8::t_5604bde96536cb 69-70,150-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b2543617bcca2a9b141f4eb863a07caefe5d99ff",
+  "prompts": {},
+  "sessions": {
+    "s_d05040081743e8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8f13cb8b-f97d-421c-8a7a-16bde0dea5bb",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
