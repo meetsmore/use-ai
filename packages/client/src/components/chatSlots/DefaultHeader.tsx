@@ -4,11 +4,13 @@ import { useStrings, useTheme } from '../../theme';
 import { getDisplayTextFromContent } from '../../utils/messageContent';
 import type { Chat } from '../../providers/chatRepository/types';
 import type { AgentInfo } from '../../types';
+import { ChatHistoryMenu } from './ChatHistoryMenu';
+import { HeaderIconButton, PlusIcon, TrashIcon } from './HeaderIconButton';
 import type { ChatHeaderSlotProps } from './types';
 
 /**
- * The title bar: chat history picker, agent picker, connection status, and the
- * new/delete chat controls.
+ * The title bar: the title of the chat, the agent picker, the chat history menu
+ * and the new chat button.
  */
 export function DefaultHeader({
   messages,
@@ -28,6 +30,20 @@ export function DefaultHeader({
   const chatHistoryDropdown = useDropdownState();
   const agentDropdown = useDropdownState();
   const [chatHistory, setChatHistory] = useState<Array<Omit<Chat, 'messages'>>>([]);
+  const [busy, setBusy] = useState(false);
+
+  /**
+   * Runs one chat action at a time. Listing, opening, creating and deleting chats can each wait
+   * for the repository, and a second action started meanwhile would be mixed up with the first.
+   */
+  const runExclusive = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleNewChat = async () => {
     if (onNewChat) {
@@ -35,12 +51,33 @@ export function DefaultHeader({
     }
   };
 
-  const handleDeleteChat = async () => {
-    if (onDeleteChat && currentChatId && confirm(strings.header.deleteConfirm)) {
-      await onDeleteChat(currentChatId);
-      if (onNewChat) {
+  const toggleChatHistory = async () => {
+    if (chatHistoryDropdown.isOpen) {
+      chatHistoryDropdown.close();
+    } else if (onListChats) {
+      await runExclusive(async () => {
+        setChatHistory(await onListChats());
+        chatHistoryDropdown.open();
+      });
+    }
+  };
+
+  const handleDeleteChat = async (chatId: string) => {
+    if (!onDeleteChat || !confirm(strings.header.deleteConfirm)) return;
+
+    try {
+      await onDeleteChat(chatId);
+      // Before the calls below, which can fail and would leave a row for a chat that is gone.
+      setChatHistory((chats) => chats.filter((chat) => chat.id !== chatId));
+      // Only the open chat needs a replacement. Deleting another one leaves the user where they are.
+      if (chatId === currentChatId && onNewChat) {
         await onNewChat();
       }
+      if (onListChats) {
+        setChatHistory(await onListChats());
+      }
+    } catch (error) {
+      console.error('[use-ai] Failed to delete chat or to start a new one:', error);
     }
   };
 
@@ -51,84 +88,37 @@ export function DefaultHeader({
     }
   };
 
+  const firstUserMessage = messages.find((m) => m.role === 'user');
+  const chatTitle = (firstUserMessage && getDisplayTextFromContent(firstUserMessage.content)) || strings.header.newChat;
+
   return (
     <>
     <div
       style={{
-        padding: '12px 16px',
+        // Anchors the chat history menu.
+        position: 'relative',
+        padding: '10px 8px 10px 16px',
         borderBottom: `1px solid ${theme.borderColor}`,
         background: theme.backgroundColor,
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '12px',
+        gap: '8px',
       }}
     >
-      {/* Left side: Chat dropdown */}
-      <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
-        {onListChats ? (
-          <button
-            data-testid="chat-history-dropdown-button"
-            onClick={async () => {
-              const chats = await onListChats();
-              setChatHistory(chats);
-              chatHistoryDropdown.toggle();
-            }}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              padding: '6px 8px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '14px',
-              fontWeight: '600',
-              color: theme.textColor,
-              borderRadius: '6px',
-              transition: 'background 0.2s',
-              width: '100%',
-              textAlign: 'left',
-              overflow: 'hidden',
-            }}
-            onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = theme.hoverBackground;
-            }}
-            onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = 'transparent';
-            }}
-          >
-            <span style={{
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              flex: 1,
-              minWidth: 0,
-            }}>
-              {/* Get current chat title */}
-              {(() => {
-                if (messages.length > 0) {
-                  const firstUserMsg = messages.find((m) => m.role === 'user');
-                  if (firstUserMsg) {
-                    const textContent = getDisplayTextFromContent(firstUserMsg.content);
-                    const maxLength = 30;
-                    return textContent.length > maxLength
-                      ? textContent.substring(0, maxLength) + '...'
-                      : textContent || strings.header.newChat;
-                  }
-                }
-                return strings.header.newChat;
-              })()}
-            </span>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0 }}>
-              <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          </button>
-        ) : (
-          <div style={{ fontSize: '14px', fontWeight: '600', color: theme.textColor, padding: '6px 8px' }}>
-            {strings.header.aiAssistant}
-          </div>
-        )}
+      <div
+        data-testid="chat-title"
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: '14px',
+          fontWeight: 700,
+          color: theme.textColor,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {onListChats ? chatTitle : strings.header.aiAssistant}
       </div>
 
       {/* Right side: Actions */}
@@ -150,7 +140,7 @@ export function DefaultHeader({
                 fontSize: '13px',
                 fontWeight: '500',
                 color: theme.secondaryTextColor,
-                borderRadius: '6px',
+                borderRadius: '4px',
                 transition: 'all 0.2s',
               }}
               onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
@@ -191,7 +181,7 @@ export function DefaultHeader({
                   minWidth: '180px',
                   maxWidth: '280px',
                   background: theme.backgroundColor,
-                  borderRadius: '8px',
+                  borderRadius: '4px',
                   boxShadow: '0 4px 16px rgba(0, 0, 0, 0.15)',
                   zIndex: 1003,
                   overflow: 'hidden',
@@ -211,7 +201,7 @@ export function DefaultHeader({
                       style={{
                         padding: '8px 12px',
                         background: isSelected ? theme.activeBackground : 'transparent',
-                        borderRadius: '6px',
+                        borderRadius: '4px',
                         cursor: 'pointer',
                         transition: 'background 0.15s',
                         display: 'flex',
@@ -264,158 +254,62 @@ export function DefaultHeader({
           </div>
         )}
 
-        {/* New Chat button */}
-        {onNewChat && (
-          <button
-            data-testid="new-chat-button"
-            onClick={handleNewChat}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '6px 8px',
-              color: theme.secondaryTextColor,
-              fontSize: '13px',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-            }}
-            onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = theme.hoverBackground;
-              e.currentTarget.style.color = theme.textColor;
-            }}
-            onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = 'transparent';
-              e.currentTarget.style.color = theme.secondaryTextColor;
-            }}
-            title={strings.header.newChat}
+        {onListChats && (
+          <HeaderIconButton
+            testId="chat-history-dropdown-button"
+            label={strings.chatHistoryMenu.open}
+            expanded={chatHistoryDropdown.isOpen}
+            disabled={busy}
+            onClick={toggleChatHistory}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3.5 4V7.25H6.75M3.8 7.25A6.75 6.75 0 1 1 3.25 10M10 6.5V10L12.5 11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
-          </button>
+          </HeaderIconButton>
         )}
 
-        {/* Delete button */}
-        {onDeleteChat && messages.length > 0 && (
-          <button
-            data-testid="delete-chat-button"
-            onClick={handleDeleteChat}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '6px 8px',
-              color: theme.secondaryTextColor,
-              fontSize: '13px',
-              cursor: 'pointer',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = theme.hoverBackground;
-              e.currentTarget.style.color = theme.textColor;
-            }}
-            onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.currentTarget.style.background = 'transparent';
-              e.currentTarget.style.color = theme.secondaryTextColor;
-            }}
-            title={strings.header.deleteChat}
+        {onNewChat && (
+          <HeaderIconButton
+            testId="new-chat-button"
+            label={strings.header.newChat}
+            disabled={busy}
+            onClick={() => runExclusive(handleNewChat)}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M2 4H14M6.5 7V11M9.5 7V11M3 4L4 13C4 13.5304 4.21071 14.0391 4.58579 14.4142C4.96086 14.7893 5.46957 15 6 15H10C10.5304 15 11.0391 14.7893 11.4142 14.4142C11.7893 14.0391 12 13.5304 12 13L13 4M5.5 4V2.5C5.5 2.23478 5.60536 1.98043 5.79289 1.79289C5.98043 1.60536 6.23478 1.5 6.5 1.5H9.5C9.76522 1.5 10.0196 1.60536 10.2071 1.79289C10.3946 1.98043 10.5 2.23478 10.5 2.5V4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          </button>
+            <PlusIcon size={20} />
+          </HeaderIconButton>
+        )}
+
+        {/* Without a history there are no rows to delete from, so the open chat is deleted here. */}
+        {!onListChats && onDeleteChat && currentChatId && messages.length > 0 && (
+          <HeaderIconButton
+            testId="delete-chat-button"
+            label={strings.header.deleteChat}
+            disabled={busy}
+            onClick={() => runExclusive(() => handleDeleteChat(currentChatId))}
+          >
+            <TrashIcon />
+          </HeaderIconButton>
         )}
 
         {/* Optional close button (passed in for floating mode) */}
         {closeButton}
       </div>
-      </div>
-      {/* Chat History Dropdown */}
-      {chatHistoryDropdown.isOpen && onListChats && (
-        <div
-          style={{
-            position: 'absolute',
-            top: '60px',
-            left: '16px',
-            width: '320px',
-            maxHeight: '400px',
-            background: theme.backgroundColor,
-            borderRadius: '8px',
-            boxShadow: theme.panelShadow,
-            zIndex: 1003,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          }}
-        >
-          {/* Chat List */}
-          <div
-            style={{
-              flex: 1,
-              overflowY: 'auto',
-              padding: '8px',
-            }}
-          >
-            {chatHistory.length === 0 ? (
-              <div
-                style={{
-                  textAlign: 'center',
-                  color: theme.secondaryTextColor,
-                  padding: '32px 16px',
-                  fontSize: '13px',
-                }}
-              >
-                <p style={{ margin: 0 }}>{strings.chatHistory.noChatHistory}</p>
-              </div>
-            ) : (
-              chatHistory.map((chat) => (
-                <div
-                  key={chat.id}
-                  data-testid="chat-history-item"
-                  onClick={() => handleLoadChat(chat.id)}
-                  style={{
-                    padding: '10px 12px',
-                    marginBottom: '4px',
-                    background: currentChatId === chat.id ? theme.activeBackground : 'transparent',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    transition: 'background 0.15s',
-                  }}
-                  onMouseEnter={(e: React.MouseEvent<HTMLDivElement>) => {
-                    if (currentChatId !== chat.id) {
-                      e.currentTarget.style.background = theme.hoverBackground;
-                    }
-                  }}
-                  onMouseLeave={(e: React.MouseEvent<HTMLDivElement>) => {
-                    if (currentChatId !== chat.id) {
-                      e.currentTarget.style.background = 'transparent';
-                    }
-                  }}
-                >
-                  <div style={{ fontSize: '13px', fontWeight: '500', color: theme.textColor, marginBottom: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {chat.title || strings.header.newChat}
-                  </div>
-                  <div style={{ fontSize: '11px', color: theme.secondaryTextColor }}>
-                    {new Date(chat.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                    {currentChatId === chat.id && (
-                      <span style={{
-                        marginLeft: '8px',
-                        color: theme.primaryColor,
-                        fontWeight: '600',
-                      }}>
-                        • {strings.chatHistory.active}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+
+      {chatHistoryDropdown.isOpen && (
+        <ChatHistoryMenu
+          chats={chatHistory}
+          currentChatId={currentChatId}
+          currentChatEmpty={messages.length === 0}
+          disabled={busy}
+          onLoadChat={(chatId) => runExclusive(() => handleLoadChat(chatId))}
+          onDeleteChat={onDeleteChat && ((chatId) => runExclusive(() => handleDeleteChat(chatId)))}
+          onNewChat={onNewChat && (() => runExclusive(async () => {
+            await handleNewChat();
+            chatHistoryDropdown.close();
+          }))}
+        />
       )}
+    </div>
 
       {/* Backdrops to close dropdowns */}
       {chatHistoryDropdown.Backdrop}

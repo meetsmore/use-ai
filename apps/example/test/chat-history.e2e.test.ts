@@ -250,7 +250,7 @@ test.describe('Chat History Persistence', () => {
     expect(chatCount).toBeGreaterThanOrEqual(2);
 
     // Verify the currently selected chat in the history list is marked active
-    const activeIndicator = chatItems.first().getByText('• Active');
+    const activeIndicator = chatItems.first().getByText('Active', { exact: true });
     await expect(activeIndicator).toBeVisible();
 
     // Close history dropdown by clicking outside (the backdrop)
@@ -299,8 +299,11 @@ test.describe('Chat History Persistence', () => {
 
     console.log('[Test] Chat count before delete:', chatCountBefore);
 
-    // Click Delete button and accept the confirmation
-    const deleteButton = page.getByTestId('delete-chat-button');
+    // Delete the open chat from its row in the history and accept the confirmation
+    await page.getByTestId('chat-history-dropdown-button').click();
+    const deleteButton = page.getByTestId('chat-history-item')
+      .filter({ has: page.locator('[aria-current="true"]') })
+      .getByTestId('delete-chat-button');
     await expect(deleteButton).toBeVisible();
 
     // Set up dialog handler before clicking
