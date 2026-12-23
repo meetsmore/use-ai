@@ -29,6 +29,19 @@ export const defaultStrings = {
     active: 'Active',
   },
 
+  // Chat history menu. A section of its own: `strings` is merged one level deep, so a new string
+  // in `chatHistory` would be missing in apps that already override that section.
+  chatHistoryMenu: {
+    /** Label of the button that opens the chat history */
+    open: 'Chat history',
+    /** Heading of the chats last updated today */
+    today: 'Today',
+    /** Heading of the chats last updated in the 7 days before today */
+    past7Days: 'Past 7 days',
+    /** Heading of the chats last updated before that */
+    older: 'Older',
+  },
+
   // Empty chat state
   emptyChat: {
     /** Empty chat welcome message */

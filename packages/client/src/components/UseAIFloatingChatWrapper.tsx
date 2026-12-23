@@ -97,8 +97,10 @@ export function CloseButton({ onClick }: CloseButtonProps) {
       style={{
         background: 'transparent',
         border: 'none',
-        borderRadius: '6px',
-        padding: '6px 8px',
+        borderRadius: '4px',
+        width: '28px',
+        height: '28px',
+        padding: 0,
         cursor: 'pointer',
         color: theme.secondaryTextColor,
         fontSize: '20px',
