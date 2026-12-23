@@ -31,9 +31,9 @@ export const defaultStrings = {
 
   // Empty chat state
   emptyChat: {
-    /** Empty chat welcome message */
+    /** Heading of an empty chat */
     startConversation: 'Start a conversation with the AI assistant',
-    /** Empty chat help text */
+    /** Not shown by the built-in empty state. Kept for a custom `EmptyState` that reads it. */
     askMeToHelp: 'Ask me to help with your tasks!',
   },
 
