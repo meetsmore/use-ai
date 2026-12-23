@@ -33,6 +33,12 @@ function DownloadMenu({ table }: { table: ChatTableData }) {
     menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
   }, [isOpen]);
 
+  // The focus is on a menu item, which is about to go away.
+  const closeAndRefocus = () => {
+    close();
+    buttonRef.current?.focus({ preventScroll: true });
+  };
+
   const exporters: Record<string, ChatTableExporter> = {
     csv: {
       label: strings.table.csv,
@@ -48,8 +54,7 @@ function DownloadMenu({ table }: { table: ChatTableData }) {
         if (isOpen && e.key === 'Escape') {
           // The menu takes this Escape; whatever contains the chat stays open.
           e.stopPropagation();
-          close();
-          buttonRef.current?.focus({ preventScroll: true });
+          closeAndRefocus();
         }
       }}
     >
@@ -104,7 +109,7 @@ function DownloadMenu({ table }: { table: ChatTableData }) {
               type="button"
               role="menuitem"
               onClick={() => {
-                close();
+                closeAndRefocus();
                 void exportTable(table, extension, exporter);
               }}
               onMouseEnter={(e) => { e.currentTarget.style.background = theme.hoverBackground; }}

@@ -69,13 +69,14 @@ describe('table in an answer', () => {
   });
 
   test('downloads CSV from the menu and closes it', async () => {
-    const { openMenu, choose, queryByRole } = renderTable();
+    const { openMenu, choose, queryByRole, getByTestId } = renderTable();
     expect(queryByRole('menu')).toBeNull();
 
     openMenu();
     await choose('CSV (.csv)');
 
     expect(queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(getByTestId('table-download-button'));
     expect(saved.map((file) => file.name)).toEqual(['table.csv']);
     // Blob.text() drops the byte order mark, so compare from the bytes.
     const bytes = new Uint8Array(await saved[0].blob.arrayBuffer());
