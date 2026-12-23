@@ -16,7 +16,7 @@ export const defaultTheme = {
   // Backgrounds
   /** Panel background color */
   backgroundColor: 'white',
-  /** Assistant message bubble background */
+  /** Background of the user's message and of the details in an approval dialog */
   assistantMessageBackground: '#f3f4f6',
   /** Hover background for buttons and items */
   hoverBackground: '#f3f4f6',

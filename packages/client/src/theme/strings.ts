@@ -117,6 +117,14 @@ export const defaultStrings = {
     aborted: 'Generation stopped. You can continue the conversation.',
   },
 
+  // The row below an answer
+  message: {
+    /** Copy button tooltip */
+    copy: 'Copy',
+    /** Copy button tooltip right after the answer was copied */
+    copied: 'Copied',
+  },
+
   // Thinking/reasoning display
   thinking: {
     /** Label shown while thinking is in progress */
