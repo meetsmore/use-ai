@@ -117,7 +117,7 @@ export function DefaultComposer({
       {/* Input container - single border around everything */}
       <div
         style={{
-          border: `1px solid ${fileError ? theme.errorTextColor : focused ? theme.primaryColor : theme.borderColor}`,
+          border: `1px solid ${fileError ? theme.dangerColor : focused ? theme.primaryColor : theme.borderColor}`,
           borderRadius: '4px',
           background: theme.backgroundColor,
           position: 'relative',
@@ -268,9 +268,11 @@ export function DefaultComposer({
           data-testid="file-error"
           style={{
             marginTop: '6px',
+            padding: '4px 8px',
+            background: theme.errorBackground,
             color: theme.errorTextColor,
+            borderRadius: '4px',
             fontSize: '12px',
-            fontWeight: 700,
           }}
         >
           {fileError}
