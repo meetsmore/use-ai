@@ -22,8 +22,8 @@ export interface ChatCodeBlockRendererProps {
 export interface UseAIChatRenderers {
   /**
    * Renders fenced code blocks by their language instead of as plain code. A
-   * registered language replaces the whole `<pre>`; any other language keeps
-   * the built-in rendering.
+   * registered language replaces the whole block, including its label and copy
+   * button; any other language keeps the built-in rendering.
    *
    * Renderers receive incomplete code during streaming. If rendering throws,
    * the block falls back to plain code and retries when its code, language,

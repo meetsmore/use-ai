@@ -2,7 +2,9 @@ import React from 'react';
 import ReactMarkdown, { uriTransformer } from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useStrings, useTheme } from '../theme';
 import { useChatRenderers, type ChatCodeBlockRendererProps } from './chatRenderers';
+import { CopyButton } from './CopyButton';
 
 export interface MarkdownContentProps {
   content: string;
@@ -24,32 +26,74 @@ function textOf(node: HastNode): string {
   return (node.children ?? []).map(textOf).join('');
 }
 
-/** Reads the language and source of a `<pre><code class="language-x">` block. */
-function readCodeBlock(pre: HastNode | undefined): { language: string; code: string } | null {
+/** Reads a `<pre><code>` block. `language` is null when the fence names none. */
+function readCodeBlock(pre: HastNode | undefined): { language: string | null; code: string } | null {
   const code = pre?.children?.find((child) => child.type === 'element' && child.tagName === 'code');
-  const classNames = code?.properties?.className;
-  if (!code || !Array.isArray(classNames)) return null;
-  const languageClass = classNames.find(
+  if (!code) return null;
+  const classNames = code.properties?.className;
+  const languageClass = (Array.isArray(classNames) ? classNames : []).find(
     (name): name is string => typeof name === 'string' && name.startsWith('language-'),
   );
-  if (!languageClass) return null;
   return {
-    language: languageClass.slice('language-'.length),
+    language: languageClass ? languageClass.slice('language-'.length) : null,
     // The fenced block's text always ends with the newline before the closing
     // fence (or before the end of an unclosed one).
     code: textOf(code).replace(/\n$/, ''),
   };
 }
 
-const PRE_STYLE: React.CSSProperties = {
-  margin: '0.5em 0',
-  padding: '0.75em',
-  backgroundColor: 'rgba(0, 0, 0, 0.1)',
-  borderRadius: '6px',
-  overflow: 'auto',
-  fontSize: '0.85em',
-  fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace',
-};
+const CODE_FONT_FAMILY = 'ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace';
+
+/** The built-in code block: the fence's language and a copy button above the code. */
+function DefaultCodeBlock({ language, code, children }: {
+  language: string | null;
+  code: string;
+  children?: React.ReactNode;
+}) {
+  const theme = useTheme();
+  const strings = useStrings();
+  return (
+    <div style={{ margin: '0.5em 0' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          marginBottom: '4px',
+          fontSize: '0.85em',
+          fontFamily: CODE_FONT_FAMILY,
+          color: theme.secondaryTextColor,
+          // Keeps the label out of a selection that spans the block.
+          userSelect: 'none',
+        }}
+      >
+        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {language}
+        </span>
+        <CopyButton
+          getText={() => code}
+          label={strings.codeBlock.copy}
+          copiedLabel={strings.codeBlock.copied}
+          testId="code-block-copy-button"
+        />
+      </div>
+      <pre
+        style={{
+          margin: 0,
+          padding: '0.75em',
+          background: theme.codeBlockBackground,
+          border: `1px solid ${theme.borderColor}`,
+          overflow: 'auto',
+          fontSize: '0.85em',
+          fontFamily: CODE_FONT_FAMILY,
+        }}
+      >
+        {children}
+      </pre>
+    </div>
+  );
+}
 
 interface CodeBlockErrorBoundaryProps extends ChatCodeBlockRendererProps {
   Renderer: React.ComponentType<ChatCodeBlockRendererProps>;
@@ -91,7 +135,7 @@ class CodeBlockErrorBoundary extends React.Component<CodeBlockErrorBoundaryProps
 
 /**
  * A fenced code block. A language registered in `chatRenderers.codeBlocks`
- * replaces the whole `<pre>`; anything else keeps the built-in look.
+ * replaces the whole block; anything else gets the built-in one.
  *
  * Declared once at module level like the rest of `MARKDOWN_COMPONENTS`: it
  * reads the renderers from context instead of closing over them, so the map
@@ -99,13 +143,10 @@ class CodeBlockErrorBoundary extends React.Component<CodeBlockErrorBoundaryProps
  */
 function CodeBlock({ node, children }: { node?: HastNode; children?: React.ReactNode }) {
   const { codeBlocks } = useChatRenderers();
-  const block = codeBlocks ? readCodeBlock(node) : null;
-  const Renderer = block && codeBlocks && Object.hasOwn(codeBlocks, block.language)
-    ? codeBlocks[block.language]
-    : undefined;
-  const fallback = <pre style={PRE_STYLE}>{children}</pre>;
-  if (block && Renderer) {
-    return <CodeBlockErrorBoundary code={block.code} language={block.language} Renderer={Renderer} fallback={fallback} />;
+  const { language, code } = readCodeBlock(node) ?? { language: null, code: '' };
+  const fallback = <DefaultCodeBlock language={language} code={code}>{children}</DefaultCodeBlock>;
+  if (language !== null && codeBlocks && Object.hasOwn(codeBlocks, language)) {
+    return <CodeBlockErrorBoundary code={code} language={language} Renderer={codeBlocks[language]} fallback={fallback} />;
   }
   return fallback;
 }
@@ -133,10 +174,9 @@ const MARKDOWN_COMPONENTS: Components = {
   ul: ({ children }) => <ul style={{ margin: '0 0 0.5em 0', paddingLeft: '1.5em' }}>{children}</ul>,
   ol: ({ children }) => <ol style={{ margin: '0 0 0.5em 0', paddingLeft: '1.5em' }}>{children}</ol>,
   li: ({ children }) => <li style={{ marginBottom: '0.25em' }}>{children}</li>,
-  code: ({ className, children, ...props }) => {
-    // Check if this is inline code or a code block
-    const isInline = !className;
-    if (isInline) {
+  // `inline` is false inside a `<pre>`, also for a fence that names no language.
+  code: ({ inline, className, children, ...props }) => {
+    if (inline) {
       return (
         <code
           style={{
