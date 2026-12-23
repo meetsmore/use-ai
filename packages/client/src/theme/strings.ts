@@ -113,7 +113,7 @@ export const defaultStrings = {
 
   // Non-error notices shown as system-style bubbles
   notices: {
-    /** Shown as a separate bubble after the user aborts generation */
+    /** Shown as a separate line after the user aborts generation */
     aborted: 'Generation stopped. You can continue the conversation.',
   },
 

@@ -8,7 +8,7 @@ export const defaultTheme = {
   // Primary colors
   /** Primary color for buttons, links, active states */
   primaryColor: '#667eea',
-  /** Primary gradient for user messages and buttons */
+  /** Primary gradient for buttons */
   primaryGradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
   /** Translucent primary color for overlays (e.g., drop zone) */
   primaryColorTranslucent: 'rgba(102, 126, 234, 0.15)',
@@ -48,7 +48,7 @@ export const defaultTheme = {
   // Error/danger colors
   /** Error message background */
   errorBackground: '#fee2e2',
-  /** Error message text color */
+  /** Error text color. A failed answer shows it directly on `backgroundColor`. */
   errorTextColor: '#dc2626',
   /** Danger/destructive action color (e.g., delete) */
   dangerColor: '#ef4444',

@@ -146,6 +146,18 @@ describe('DefaultMessage from the user', () => {
   });
 });
 
+describe('DefaultMessage while streaming', () => {
+  test('keeps the placeholder until there is visible text', () => {
+    const render = (text: string) =>
+      renderMessage({ content: '' }, { streaming: true, streamingParts: [{ kind: 'text', text }] })(
+        'chat-message-content-streaming',
+      )!;
+
+    expect(render('\n\n').querySelector('.dots')).not.toBeNull();
+    expect(render('\n\nIt').querySelector('.dots')).toBeNull();
+  });
+});
+
 describe('DefaultPendingIndicator', () => {
   test('is a labelled placeholder without text', () => {
     const { container } = render(<DefaultPendingIndicator executingTool={null} fileProcessing={null} />);

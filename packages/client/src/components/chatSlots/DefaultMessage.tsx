@@ -12,7 +12,6 @@ import { CopyButton } from '../CopyButton';
 import { AnswerPlaceholder } from './AnswerPlaceholder';
 import { FeedbackButton } from './FeedbackButton';
 import { fileChipInfo, hasFileContent } from './messageFiles';
-import type { PersistedContentPart } from '../../providers/chatRepository/types';
 import type { ChatMessageSlotProps } from './types';
 
 function ErrorIcon() {
@@ -62,15 +61,15 @@ export function DefaultMessage({
     );
   }
 
-  // The provisional bubble is deliberately kept out of `chat-message-assistant`
+  // The provisional message is deliberately kept out of `chat-message-assistant`
   // and `chat-message-content`: the E2E suites wait on those test ids to mean
-  // "the answer is done", and a bubble that appears with the first token would
+  // "the answer is done", and a message that appears with the first token would
   // satisfy that wait mid-stream. Only the attributes change when the answer is
   // persisted, so the elements themselves, and any selection inside them, are
   // untouched.
   const messageTestId = streaming ? 'chat-message-assistant-streaming' : `chat-message-${message.role}`;
   const contentTestId = streaming ? 'chat-message-content-streaming' : 'chat-message-content';
-  // One bubble per turn, so the run's ordered parts are flattened the same way
+  // One message per turn, so the run's ordered parts are flattened the same way
   // mergeAssistantMessagesForDisplay flattens the persisted turn. Both sides
   // must yield the same string for the handoff to leave the element alone.
   const text = streaming ? getTextFromStreamingParts(streamingParts) : getTextFromContent(message.content);
@@ -86,9 +85,11 @@ export function DefaultMessage({
 
   const isUser = message.role === 'user';
   const isError = message.displayMode === 'error';
-  const hasFiles = isUser && hasFileContent(message.content);
+  const files = isUser && hasFileContent(message.content)
+    ? message.content.map(fileChipInfo).filter(info => info !== null)
+    : [];
   // Files sent without any text show on their own, not above an empty box.
-  const hasBody = !hasFiles || !!getDisplayTextFromContent(message.content);
+  const hasBody = files.length === 0 || !!getDisplayTextFromContent(message.content);
 
   const timestamp = (
     <div
@@ -119,14 +120,9 @@ export function DefaultMessage({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-    {hasFiles && (
+    {files.length > 0 && (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', maxWidth: '80%', marginBottom: hasBody ? '4px' : 0 }}>
-        {(message.content as PersistedContentPart[]).flatMap((part, idx) => {
-          const info = fileChipInfo(part);
-          return info
-            ? [<FilePlaceholder key={idx} name={info.name} size={info.size} />]
-            : [];
-        })}
+        {files.map(({ name, size }, idx) => <FilePlaceholder key={idx} name={name} size={size} />)}
       </div>
     )}
     {hasBody && (
@@ -194,7 +190,7 @@ export function DefaultMessage({
               strings={strings}
             />
           )}
-          {streaming && !text ? (
+          {streaming && !text.trim() ? (
             <AnswerPlaceholder />
           ) : (
             <MarkdownContent content={text} />
