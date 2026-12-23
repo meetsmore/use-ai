@@ -31,6 +31,7 @@ describe('streaming cursor position', () => {
     ['a nested list item', '- one\n  - two', 'one\n\ntwo|', 'li'],
     ['a code block, on its last line', '```\na\nb\n```', 'a\nb|', 'code'],
     ['a code block without a language', '```\na', 'a|', 'code'],
+    ['a code block that is still empty', 'One\n\n```ts\n', 'One\n|', 'code'],
     ['a table', '| a | b |\n| - | - |\n| 1 | 2 |', 'ab12|', 'td'],
     ['a table row that is only partly written', '| a | b |\n| - | - |\n| 1', 'ab1|', 'td'],
     ['a quote', '> quoted', 'quoted|', 'p'],

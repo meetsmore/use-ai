@@ -9,7 +9,8 @@ export interface MarkdownContentProps {
   content: string;
   /**
    * Whether `content` is still being written. While true, a blinking cursor
-   * follows the last character.
+   * follows the last character. A block drawn by a `chatRenderers.codeBlocks`
+   * renderer gets none.
    * @default false
    */
   streaming?: boolean;

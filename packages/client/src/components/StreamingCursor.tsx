@@ -17,7 +17,7 @@ const CURSOR_CLASS = 'use-ai-streaming-cursor';
 /** Elements the cursor goes after rather than into, so it takes no underline or fill from them. */
 const INLINE_ELEMENTS = new Set(['a', 'code', 'del', 'em', 'img', 'strong', 'sup']);
 
-/** Puts the cursor after the last visible text or image under `parent`. Returns whether it did. */
+/** Puts the cursor after the last visible text or image under `parent`, or in a code block that is still empty. Returns whether it did. */
 function placeCursor(parent: HastNode, cursor: HastNode): boolean {
   const children = parent.children ?? [];
   for (let i = children.length - 1; i >= 0; i--) {
@@ -27,6 +27,11 @@ function placeCursor(parent: HastNode, cursor: HastNode): boolean {
     const isInline = child.type !== 'element' || (INLINE_ELEMENTS.has(child.tagName!) && parent.tagName !== 'pre');
     if (!isInline) {
       if (placeCursor(child, cursor)) return true;
+      if (parent.tagName === 'pre' && child.tagName === 'code') {
+        // The box of a code block shows before its first code does.
+        child.children = [cursor, ...(child.children ?? [])];
+        return true;
+      }
     } else if (child.type === 'element' || child.value?.trim()) {
       children.splice(i + 1, 0, cursor);
       return true;
