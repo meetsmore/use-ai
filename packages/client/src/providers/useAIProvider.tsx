@@ -244,11 +244,14 @@ export interface ChatPanelProps {
   loading: boolean;
   /**
    * Whether the run in progress belongs to the chat on screen. Pass it on, with
-   * `currentChatId`, when rendering `UseAIChatPanel`: it stops only a run of that chat.
+   * `currentChatId` and `preparingAttachments`, when rendering `UseAIChatPanel`: it stops only
+   * a run of that chat.
    */
   loadingInCurrentChat?: boolean;
   /** Id of the chat on screen */
   currentChatId?: string | null;
+  /** Whether attachments of the message just sent are still processed or uploaded, before its run starts */
+  preparingAttachments?: boolean;
   /** Whether the client is connected to the server */
   connected: boolean;
   /** The in-flight answer split into ordered parts; empty between runs */
@@ -740,12 +743,11 @@ export function UseAIProvider({
   // ── Abort ───────────────────────────────────────────────────────────────
 
   // A send has no run to abort until its attachments are processed and the prompt is sent.
-  // An abort in that time is kept here and applied as soon as the run exists.
-  const sendingRef = useRef(false);
-  const abortWhenSentRef = useRef(false);
+  // An abort in that time marks the sends in progress and is applied as soon as their run exists.
+  const sendsInProgressRef = useRef(new Set<{ aborted: boolean }>());
 
   const abortRun = useCallback(() => {
-    if (sendingRef.current) abortWhenSentRef.current = true;
+    sendsInProgressRef.current.forEach(send => { send.aborted = true; });
     clientRef.current?.abortRun();
   }, []);
 
@@ -854,14 +856,14 @@ export function UseAIProvider({
   }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
 
   const handleSendMessage = useCallback(async (...args: Parameters<typeof startRun>) => {
-    sendingRef.current = true;
-    abortWhenSentRef.current = false;
+    const send = { aborted: false };
+    sendsInProgressRef.current.add(send);
     try {
       await startRun(...args);
     } finally {
-      sendingRef.current = false;
+      sendsInProgressRef.current.delete(send);
     }
-    if (abortWhenSentRef.current) clientRef.current?.abortRun();
+    if (send.aborted) clientRef.current?.abortRun();
   }, [startRun]);
 
   // ── Message Queue (programmatic sendMessage) ────────────────────────────
@@ -1058,6 +1060,7 @@ export function UseAIProvider({
         loading={serverEvents.loading}
         loadingInCurrentChat={loadingInCurrentChat}
         currentChatId={chatManagement.displayedChatId}
+        preparingAttachments={preparingAttachments}
         connected={connected}
         streamingParts={effectiveStreamingParts}
         streamingMessageId={effectiveStreamingMessageId}

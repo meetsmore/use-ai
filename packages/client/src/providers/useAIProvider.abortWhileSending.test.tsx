@@ -103,6 +103,35 @@ describe('UseAIProvider — abortRun while a message is being sent', () => {
     expect(sent.map(message => message.type)).toEqual(['run_agent', 'abort_run', 'run_agent']);
   });
 
+  test('an abort is not lost when the app sends another message meanwhile', async () => {
+    const finish: Array<() => void> = [];
+    render(
+      <UseAIProvider
+        serverUrl="http://localhost:8081"
+        renderChat={false}
+        forwardedPropsProvider={() => new Promise(resolve => { finish.push(() => resolve({})); })}
+      >
+        <Probe />
+      </UseAIProvider>
+    );
+    await act(async () => {
+      socket.connected = true;
+      socketHandlers.get('connect')!();
+      await tick(0);
+    });
+
+    let first: Promise<void>;
+    let second: Promise<void>;
+    await act(async () => { first = chat.sendMessage('first'); await tick(); });
+    await act(async () => { chat.abortRun(); });
+    await act(async () => { second = chat.sendMessage('second'); await tick(); });
+
+    await act(async () => { finish[0](); await first; });
+    expect(sent.map(message => message.type)).toEqual(['run_agent', 'abort_run']);
+    await act(async () => { finish[1](); await second; });
+    expect(sent.map(message => message.type)).toEqual(['run_agent', 'abort_run', 'run_agent']);
+  });
+
   test('says that attachments are prepared until the backend has them', async () => {
     let finishUpload = (_url: string) => {};
     const backend = { prepareForSend: () => new Promise<string>(resolve => { finishUpload = resolve; }) };

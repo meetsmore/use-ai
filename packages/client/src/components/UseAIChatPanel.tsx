@@ -277,7 +277,9 @@ export function UseAIChatPanel({
   // Slash commands hook
   const slashCommands = useSlashCommands({
     commands,
-    onCommandSelect: (text) => setInput(text),
+    onCommandSelect: (text) => {
+      if (!sendAfterStop) setInput(text);
+    },
     onSaveCommand,
     onRenameCommand,
     onDeleteCommand,

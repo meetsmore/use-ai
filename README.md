@@ -851,6 +851,10 @@ The built-in `Composer` shows what the chat is doing (`Thinking...`, or the titl
 tool) in a line above the input. A replaced `Composer` gets the same text as `status`, which is
 `null` while no reply is in progress.
 
+A `CustomChat` that renders `UseAIChatPanel` should pass on `loadingInCurrentChat`,
+`currentChatId` and `preparingAttachments`. Sending a message during an answer stops that
+answer, and without them the panel cannot tell that the answer belongs to another chat.
+
 **Migrating a `CustomChat` from 1.17:** `ChatPanelProps` no longer carries
 `streamingText` and `streamingReasoning`, and `ReasoningProps` no longer carries
 `streamingText`. The in-flight answer now arrives as `streamingParts`, the
