@@ -1,0 +1,25 @@
+README.md
+  s_01717510e9077e::t_11e7155862bc8b 854-857
+packages/client/src/components/UseAIChatPanel.tsx
+  s_01717510e9077e::t_6d90a338179720 280-282
+packages/client/src/providers/useAIProvider.abortWhileSending.test.tsx
+  s_01717510e9077e::t_b53e1431ba2dc2 106-134
+packages/client/src/providers/useAIProvider.tsx
+  s_01717510e9077e::t_3769700858839e 247-248,253-254,746-747,750,859-860,864,866,1063
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d92a730b4c1d0b0d79b547e54b58e6b70aa3e85a",
+  "prompts": {},
+  "sessions": {
+    "s_01717510e9077e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "374f0ba1-6f39-44bc-b93b-f5dce7630662",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
