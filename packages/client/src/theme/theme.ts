@@ -18,6 +18,8 @@ export const defaultTheme = {
   backgroundColor: 'white',
   /** Background of the user's message and of the details in an approval dialog */
   assistantMessageBackground: '#f3f4f6',
+  /** Background of a fenced code block in an answer */
+  codeBlockBackground: 'rgba(0, 0, 0, 0.1)',
   /** Hover background for buttons and items */
   hoverBackground: '#f3f4f6',
   /** Active/selected item background */

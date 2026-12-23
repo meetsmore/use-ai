@@ -133,6 +133,14 @@ export const defaultStrings = {
     complete: 'Thinking complete',
   },
 
+  // Fenced code blocks in an answer
+  codeBlock: {
+    /** Copy button tooltip */
+    copy: 'Copy code',
+    /** Copy button tooltip right after the code was copied */
+    copied: 'Copied',
+  },
+
   // Tool execution status
   toolExecution: {
     /** Fallback messages when no tool title is provided (one randomly selected) */
