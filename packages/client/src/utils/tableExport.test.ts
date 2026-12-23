@@ -20,9 +20,9 @@ describe('tableToCsv', () => {
     expect(tableToCsv({ headers: ['品目'], rows: [['配線']] })).toBe('\uFEFF品目\r\n配線\r\n');
   });
 
-  test('quotes commas, quotes and line breaks', () => {
-    expect(tableToCsv({ headers: ['h'], rows: [['16,500'], ['5" pipe'], ['a\nb']] })).toBe(
-      '\uFEFFh\r\n"16,500"\r\n"5"" pipe"\r\n"a\nb"\r\n'
+  test('quotes separators, quotes and line breaks', () => {
+    expect(tableToCsv({ headers: ['h'], rows: [['16,500'], ['5" pipe'], ['a\nb'], ['a;b']] })).toBe(
+      '\uFEFFh\r\n"16,500"\r\n"5"" pipe"\r\n"a\nb"\r\n"a;b"\r\n'
     );
   });
 });
@@ -31,7 +31,8 @@ describe('formula cells', () => {
   const cellOf = (cell: string) => tableToTsv({ headers: [cell], rows: [] });
 
   for (const cell of ['=1+1', '=HYPERLINK("https://x.test")', '+SUM(A1)', '-cmd|x', '@SUM(A1)', '＝A1', '+81-90-0000-0000', '-1/2',
-    '-5% / month', '- none', '-B2', '-1 SUM(A1)', '-1 (SUM(A1))', '-1+A1']) {
+    '-5% / month', '- none', '-B2', '-1 SUM(A1)', '-1 (SUM(A1))', '-1+A1',
+    '-1=A1', '-1<A1', '-1:A1', `-1='\\\\x.test\\[b.xlsx]S'!A1`, `-1 ('S'!A1)`]) {
     test(`marks ${cell} as text`, () => {
       expect(cellOf(cell)).toBe(`'${cell}`);
       expect(tableToCsv({ headers: [cell], rows: [] })).toContain(`'`);

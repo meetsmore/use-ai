@@ -2,10 +2,16 @@ import type { ChatTableData } from '../components/chatRenderers';
 
 /**
  * A signed cell that is only a value: dashes, or one number with a unit or a note,
- * such as `-5%`, `+1,500`, `-1.5e-3`, `-3 days` or `-1,500円（税込）`. No letters may
- * stand in front of a parenthesis, since that would be a function call.
+ * such as `-5%`, `+1,500`, `-1.5e-3`, `-3 days` or `-1,500円（税込）`. It lists the
+ * characters a unit and a note may have, so that no reference or operator gets by. A
+ * unit in front of a note has no Latin letters, which would make it a function call.
  */
-const SIGNED_VALUE = /^[+\-＋－](?:[+\-＋－]*|\s*[¥￥$€£]?[\d０-９.][\d０-９.,]*(?:e[+-]?\d+)?(?:[^(（|｜+\-*/^&＋－＊／＾＆]*|[^a-zａ-ｚ(（|｜+\-*/^&＋－＊／＾＆]*[(（][^()（）|｜]*[)）]))$/i;
+const SIGNED_VALUE = new RegExp(
+  '^[+\\-＋－](?:[+\\-＋－]*'
+  + '|\\s*[¥￥$€£]?[\\d０-９.][\\d０-９.,]*(?:e[+\\-]?\\d+)?'
+  + '(?:[\\p{L}\\s%％°]*|[\\p{Lo}\\s%％°]*[(（][\\p{L}\\p{N}\\s%％°.,、。・/\\-]*[)）]))$',
+  'iu',
+);
 
 /**
  * Whether a spreadsheet would run the cell as a formula: anything after `=`, a
@@ -50,8 +56,9 @@ export function tableToTsv(table: ChatTableData): string {
 }
 
 function csvCell(cell: string): string {
+  // `;` as well, since it separates cells where the decimal separator is a comma.
   const text = asText(cell);
-  return /[",\r\n]/.test(text) ? quoted(text) : text;
+  return /[",;\r\n]/.test(text) ? quoted(text) : text;
 }
 
 /** RFC 4180 CSV with a byte order mark, without which Excel misreads non-ASCII text. */
