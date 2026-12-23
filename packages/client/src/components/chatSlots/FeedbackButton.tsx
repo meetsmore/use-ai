@@ -47,10 +47,11 @@ export function FeedbackButton({ type, isSelected, onClick, selectedColor, unsel
       style={{
         background: 'transparent',
         border: 'none',
-        padding: '4px',
+        width: '26px',
+        height: '26px',
+        padding: 0,
         cursor: 'pointer',
         color: isSelected ? selectedColor : unselectedColor,
-        opacity: isSelected ? 1 : 0.5,
         transition: 'all 0.15s',
         display: 'flex',
         alignItems: 'center',
@@ -60,20 +61,18 @@ export function FeedbackButton({ type, isSelected, onClick, selectedColor, unsel
       }}
       onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
         if (!isSelected) {
-          e.currentTarget.style.opacity = '0.8';
           e.currentTarget.style.color = selectedColor;
         }
       }}
       onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
         if (!isSelected) {
-          e.currentTarget.style.opacity = '0.5';
           e.currentTarget.style.color = unselectedColor;
         }
       }}
     >
       <svg
-        width="14"
-        height="14"
+        width="15"
+        height="15"
         viewBox="0 0 24 24"
         fill={isSelected ? 'currentColor' : 'none'}
         stroke="currentColor"

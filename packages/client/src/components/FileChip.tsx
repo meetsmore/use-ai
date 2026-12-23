@@ -225,35 +225,22 @@ export function FilePlaceholder({ name, size }: FilePlaceholderProps) {
   return (
     <div
       data-testid="file-placeholder"
+      title={name}
       style={{
-        display: 'inline-flex',
+        display: 'flex',
         alignItems: 'center',
-        gap: '8px',
-        padding: '6px 10px',
-        background: theme.backgroundColor,
-        border: `1px dashed ${theme.dashedBorderColor}`,
-        borderRadius: '8px',
-        fontSize: '13px',
-        color: theme.placeholderTextColor,
-        maxWidth: '200px',
+        gap: '6px',
+        maxWidth: '100%',
+        fontSize: '12px',
+        lineHeight: '1.5',
+        color: theme.secondaryTextColor,
       }}
     >
-      <span>📎</span>
-      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-        <div
-          style={{
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-          title={name}
-        >
-          {truncateFilename(name)}
-        </div>
-        <div style={{ fontSize: '11px' }}>
-          {formatFileSize(size)}
-        </div>
-      </div>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+      </svg>
+      <span>{truncateFilename(name)}</span>
+      <span>{formatFileSize(size)}</span>
     </div>
   );
 }

@@ -355,7 +355,7 @@ export function useSlashCommands({
         style={{
           padding: '6px 10px',
           background: theme.hoverBackground,
-          borderRadius: '0 0 12px 12px',
+          borderTop: `1px solid ${theme.borderColor}`,
           display: 'flex',
           flexDirection: 'column',
           gap: '4px',
@@ -384,7 +384,7 @@ export function useSlashCommands({
             style={{
               flex: 1,
               border: commandSaveError ? `1px solid ${theme.dangerColor}` : `1px solid ${theme.borderColor}`,
-              borderRadius: '6px',
+              borderRadius: '4px',
               padding: '5px 8px',
               fontSize: '13px',
               outline: 'none',

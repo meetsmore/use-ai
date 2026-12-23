@@ -113,8 +113,16 @@ export const defaultStrings = {
 
   // Non-error notices shown as system-style bubbles
   notices: {
-    /** Shown as a separate bubble after the user aborts generation */
+    /** Shown as a separate line after the user aborts generation */
     aborted: 'Generation stopped. You can continue the conversation.',
+  },
+
+  // The row below an answer
+  message: {
+    /** Copy button tooltip */
+    copy: 'Copy',
+    /** Copy button tooltip right after the answer was copied */
+    copied: 'Copied',
   },
 
   // Thinking/reasoning display

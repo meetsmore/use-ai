@@ -8,7 +8,7 @@ export const defaultTheme = {
   // Primary colors
   /** Primary color for buttons, links, active states */
   primaryColor: '#667eea',
-  /** Primary gradient for user messages and buttons */
+  /** Primary gradient for buttons */
   primaryGradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
   /** Translucent primary color for overlays (e.g., drop zone) */
   primaryColorTranslucent: 'rgba(102, 126, 234, 0.15)',
@@ -16,7 +16,7 @@ export const defaultTheme = {
   // Backgrounds
   /** Panel background color */
   backgroundColor: 'white',
-  /** Assistant message bubble background */
+  /** Background of the user's message and of the details in an approval dialog */
   assistantMessageBackground: '#f3f4f6',
   /** Background of a fenced code block in an answer */
   codeBlockBackground: 'rgba(0, 0, 0, 0.1)',
@@ -48,9 +48,9 @@ export const defaultTheme = {
   unreadIndicatorColor: '#ff4444',
 
   // Error/danger colors
-  /** Error message background */
+  /** Background of file errors above the input and of a hovered delete button */
   errorBackground: '#fee2e2',
-  /** Error message text color */
+  /** Error text color. A failed answer shows it directly on `backgroundColor`. */
   errorTextColor: '#dc2626',
   /** Danger/destructive action color (e.g., delete) */
   dangerColor: '#ef4444',

@@ -8,12 +8,27 @@ import {
 import { MarkdownContent } from '../MarkdownContent';
 import { FilePlaceholder } from '../FileChip';
 import { Reasoning } from '../Reasoning';
+import { CopyButton } from '../CopyButton';
+import { AnswerPlaceholder } from './AnswerPlaceholder';
 import { FeedbackButton } from './FeedbackButton';
 import { fileChipInfo, hasFileContent } from './messageFiles';
-import type { PersistedContentPart } from '../../providers/chatRepository/types';
 import type { ChatMessageSlotProps } from './types';
 
-/** One chat bubble: the message body plus its reasoning, files and feedback. */
+function ErrorIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+/**
+ * One message. The user's is a filled box on the right with its time below.
+ * An answer is plain text across the full width, with a row below it for copy,
+ * feedback and time.
+ */
 export function DefaultMessage({
   message,
   streaming,
@@ -26,44 +41,35 @@ export function DefaultMessage({
   const strings = useStrings();
   const [hovered, setHovered] = useState(false);
 
-  // Info notices (e.g. the abort "generation stopped" bubble) are display-only
-  // system messages. Render a compact, centered pill: no reasoning dropdown,
-  // markdown, feedback, or hover affordances.
+  // Info notices (e.g. "generation stopped" after an abort) are display-only
+  // system messages. Render one muted line: no reasoning dropdown, markdown,
+  // feedback, or hover affordances.
   if (message.displayMode === 'info') {
     return (
       <div
         data-testid="chat-message-info"
         className="chat-message chat-message-info"
-        style={{ display: 'flex', justifyContent: 'center', padding: '2px 0' }}
+        style={{
+          color: theme.secondaryTextColor,
+          fontSize: '12px',
+          lineHeight: '1.5',
+          wordWrap: 'break-word',
+        }}
       >
-        <div
-          style={{
-            maxWidth: '80%',
-            padding: '6px 12px',
-            borderRadius: '12px',
-            background: theme.assistantMessageBackground,
-            color: theme.secondaryTextColor,
-            fontSize: '12px',
-            lineHeight: '1.4',
-            textAlign: 'center',
-            wordWrap: 'break-word',
-          }}
-        >
-          {getDisplayTextFromContent(message.content)}
-        </div>
+        {getDisplayTextFromContent(message.content)}
       </div>
     );
   }
 
-  // The provisional bubble is deliberately kept out of `chat-message-assistant`
+  // The provisional message is deliberately kept out of `chat-message-assistant`
   // and `chat-message-content`: the E2E suites wait on those test ids to mean
-  // "the answer is done", and a bubble that appears with the first token would
+  // "the answer is done", and a message that appears with the first token would
   // satisfy that wait mid-stream. Only the attributes change when the answer is
   // persisted, so the elements themselves, and any selection inside them, are
   // untouched.
   const messageTestId = streaming ? 'chat-message-assistant-streaming' : `chat-message-${message.role}`;
   const contentTestId = streaming ? 'chat-message-content-streaming' : 'chat-message-content';
-  // One bubble per turn, so the run's ordered parts are flattened the same way
+  // One message per turn, so the run's ordered parts are flattened the same way
   // mergeAssistantMessagesForDisplay flattens the persisted turn. Both sides
   // must yield the same string for the handoff to leave the element alone.
   const text = streaming ? getTextFromStreamingParts(streamingParts) : getTextFromContent(message.content);
@@ -77,6 +83,31 @@ export function DefaultMessage({
   // value, which is kept to replay the turn), so there may be nothing to show.
   const hasReasoningText = reasoningParts.some(part => part.text.trim());
 
+  const isUser = message.role === 'user';
+  const isError = message.displayMode === 'error';
+  const files = isUser && hasFileContent(message.content)
+    ? message.content.map(fileChipInfo).filter(info => info !== null)
+    : [];
+  // Files sent without any text show on their own, not above an empty box.
+  const hasBody = files.length === 0 || !!getDisplayTextFromContent(message.content);
+
+  const timestamp = (
+    <div
+      data-testid="message-timestamp"
+      style={{
+        fontSize: '12px',
+        color: theme.secondaryTextColor,
+        marginTop: isUser ? '4px' : 0,
+        marginLeft: 'auto',
+      }}
+    >
+      {message.createdAt.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit'
+      })}
+    </div>
+  );
+
   return (
     <div
       data-testid={messageTestId}
@@ -84,17 +115,25 @@ export function DefaultMessage({
       style={{
         display: 'flex',
         flexDirection: 'column',
-        alignItems: message.role === 'user' ? 'flex-end' : 'flex-start',
+        alignItems: isUser ? 'flex-end' : 'stretch',
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
+    {files.length > 0 && (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', maxWidth: '80%', marginBottom: hasBody ? '4px' : 0 }}>
+        {files.map(({ name, size }, idx) => <FilePlaceholder key={idx} name={name} size={size} />)}
+      </div>
+    )}
+    {hasBody && (
     <div
       style={{
         position: 'relative',
-        maxWidth: '80%',
+        maxWidth: isUser ? '80%' : '100%',
+        ...(isError && { display: 'flex', gap: '6px', color: theme.errorTextColor }),
       }}
     >
+      {isError && <span style={{ display: 'flex', flexShrink: 0, marginTop: '3px' }}><ErrorIcon /></span>}
       {/* Save as command button - appears on hover for user messages */}
       {hovered && saveAsCommand && !saveAsCommand.isEditing && (
         <button
@@ -110,25 +149,15 @@ export function DefaultMessage({
             right: '-8px',
             width: '24px',
             height: '24px',
-            borderRadius: '50%',
-            border: 'none',
+            borderRadius: '4px',
+            border: `1px solid ${theme.borderColor}`,
             background: theme.backgroundColor,
-            boxShadow: '0 2px 6px rgba(0, 0, 0, 0.15)',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             color: theme.primaryColor,
-            transition: 'all 0.15s',
             zIndex: 10,
-          }}
-          onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.transform = 'scale(1.1)';
-            e.currentTarget.style.boxShadow = '0 3px 8px rgba(0, 0, 0, 0.2)';
-          }}
-          onMouseLeave={(e: React.MouseEvent<HTMLButtonElement>) => {
-            e.currentTarget.style.transform = 'scale(1)';
-            e.currentTarget.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.15)';
           }}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -142,34 +171,15 @@ export function DefaultMessage({
         data-testid={contentTestId}
         className={`chat-message-content${message.role === 'assistant' ? ' markdown-content' : ''}`}
         style={{
-          padding: '10px 14px',
-          borderRadius: saveAsCommand?.isEditing
-            ? '12px 12px 0 0'
-            : '12px',
-          background: message.displayMode === 'error'
-            ? theme.errorBackground
-            : message.role === 'user'
-            ? theme.primaryGradient
-            : theme.assistantMessageBackground,
-          color: message.displayMode === 'error'
-            ? theme.errorTextColor
-            : message.role === 'user' ? 'white' : theme.textColor,
+          ...(isUser && { padding: '10px 12px', background: theme.assistantMessageBackground }),
+          // Lets wide code and tables scroll inside the answer next to the error icon.
+          ...(isError && { flex: 1, minWidth: 0 }),
+          color: isError ? theme.errorTextColor : theme.textColor,
           fontSize: '14px',
           lineHeight: '1.5',
           wordWrap: 'break-word',
         }}
       >
-      {/* Render file placeholders for user messages with files */}
-      {message.role === 'user' && hasFileContent(message.content) && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
-          {message.content.flatMap((part: PersistedContentPart, idx: number) => {
-            const info = fileChipInfo(part);
-            return info
-              ? [<FilePlaceholder key={idx} name={info.name} size={info.size} />]
-              : [];
-          })}
-        </div>
-      )}
       {message.role === 'assistant' ? (
         <>
           {hasReasoningText && (
@@ -180,70 +190,70 @@ export function DefaultMessage({
               strings={strings}
             />
           )}
-          {streaming && !text ? (
-            <span className="dots" style={{ opacity: 0.6 }}>...</span>
+          {streaming && !text.trim() ? (
+            <AnswerPlaceholder />
           ) : (
             <MarkdownContent content={text} />
           )}
         </>
       ) : (
-        // User/tool bubbles: display-only text so transformed_file
-        // (e.g. OCR body) isn't dumped into the chat bubble.
+        // User/tool messages: display-only text so transformed_file
+        // (e.g. OCR body) isn't dumped into the chat.
         getDisplayTextFromContent(message.content)
       )}
       </div>
-      {/* Inline save command UI - glued to chat bubble */}
+      {/* Inline save command UI - glued to the user's message */}
       {saveAsCommand?.editor}
     </div>
-    {/* Feedback buttons - only for assistant messages with traceId */}
-    {message.role === 'assistant' && !streaming && message.traceId && feedbackEnabled && onFeedback && (
+    )}
+    {!streaming && (isUser ? timestamp : (
       <div
-        data-testid="feedback-buttons"
         style={{
           display: 'flex',
-          gap: '4px',
-          marginTop: '4px',
-          padding: '0 4px',
+          alignItems: 'center',
+          gap: '2px',
+          // An error has nothing to copy, so its row needs no divider.
+          ...(isError
+            ? { marginTop: '4px' }
+            : { marginTop: '12px', paddingTop: '8px', borderTop: `1px solid ${theme.borderColor}` }),
         }}
       >
-        <FeedbackButton
-          type="upvote"
-          isSelected={message.feedback === 'upvote'}
-          onClick={() => {
-            const newFeedback = message.feedback === 'upvote' ? null : 'upvote';
-            onFeedback(message.id, message.traceId!, newFeedback);
-          }}
-          selectedColor={theme.primaryColor}
-          unselectedColor={theme.secondaryTextColor}
-        />
-        <FeedbackButton
-          type="downvote"
-          isSelected={message.feedback === 'downvote'}
-          onClick={() => {
-            const newFeedback = message.feedback === 'downvote' ? null : 'downvote';
-            onFeedback(message.id, message.traceId!, newFeedback);
-          }}
-          selectedColor={theme.errorTextColor}
-          unselectedColor={theme.secondaryTextColor}
-        />
+        {message.role === 'assistant' && !isError && text.trim() && (
+          <CopyButton
+            getText={() => text}
+            label={strings.message.copy}
+            copiedLabel={strings.message.copied}
+            testId="message-copy-button"
+          />
+        )}
+        {/* Feedback buttons - only for assistant messages with traceId */}
+        {message.role === 'assistant' && message.traceId && feedbackEnabled && onFeedback && (
+          <div data-testid="feedback-buttons" style={{ display: 'flex', gap: '2px' }}>
+            <FeedbackButton
+              type="upvote"
+              isSelected={message.feedback === 'upvote'}
+              onClick={() => {
+                const newFeedback = message.feedback === 'upvote' ? null : 'upvote';
+                onFeedback(message.id, message.traceId!, newFeedback);
+              }}
+              selectedColor={theme.primaryColor}
+              unselectedColor={theme.secondaryTextColor}
+            />
+            <FeedbackButton
+              type="downvote"
+              isSelected={message.feedback === 'downvote'}
+              onClick={() => {
+                const newFeedback = message.feedback === 'downvote' ? null : 'downvote';
+                onFeedback(message.id, message.traceId!, newFeedback);
+              }}
+              selectedColor={theme.errorTextColor}
+              unselectedColor={theme.secondaryTextColor}
+            />
+          </div>
+        )}
+        {timestamp}
       </div>
-    )}
-    {!streaming && (
-      <div
-        data-testid="message-timestamp"
-        style={{
-          fontSize: '11px',
-          color: theme.secondaryTextColor,
-          marginTop: '4px',
-          padding: '0 4px',
-        }}
-      >
-        {message.createdAt.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit'
-        })}
-      </div>
-    )}
+    ))}
     </div>
   );
 }
