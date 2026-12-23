@@ -134,9 +134,12 @@ describe('table in an answer', () => {
     fireEvent.click(button);
     expect(button.getAttribute('aria-expanded')).toBe('true');
 
-    fireEvent.keyDown(button, { key: 'Escape' });
+    // `fireEvent.click` does not focus the button, as in Safari, so this only
+    // works because the menu takes the focus.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
 
     expect(queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(button);
     expect(onKeyDown).not.toHaveBeenCalled();
   });
 

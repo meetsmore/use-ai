@@ -1,13 +1,24 @@
 import type { ChatTableData } from '../components/chatRenderers';
 
 /**
- * A cell a spreadsheet would run as a formula: anything after `=`, a function call
- * or DDE command after `@`, and the same or a calculation after `+` or `-`, which
- * turns the phone number `+81-90-0000-0000` into a negative number. The full-width
- * forms count too, since a Japanese Excel reads them the same way. Plain signed
- * values such as `+1,500`, `-5%` or `-` do not match.
+ * A signed cell that is only a value: dashes, or one number with a unit or a note,
+ * such as `-5%`, `+1,500`, `-1.5e-3`, `-3 days` or `-1,500円（税込）`. No letters may
+ * stand in front of a parenthesis, since that would be a function call.
  */
-const FORMULA = /^(?:[=＝]|[@＠].*[(|]|[+\-＋－].*[(|+\-*/^&＋－])/;
+const SIGNED_VALUE = /^[+\-＋－](?:[+\-＋－]*|\s*[¥￥$€£]?[\d０-９.][\d０-９.,]*(?:e[+-]?\d+)?(?:[^(（|｜+\-*/^&＋－＊／＾＆]*|[^a-zａ-ｚ(（|｜+\-*/^&＋－＊／＾＆]*[(（][^()（）|｜]*[)）]))$/i;
+
+/**
+ * Whether a spreadsheet would run the cell as a formula: anything after `=`, a
+ * function call or DDE command after `@`, and anything but a value after `+` or `-`.
+ * The last one also covers `+81-90-0000-0000`, which becomes a negative number, and
+ * `- none`, which becomes an error. The full-width forms count too, since a Japanese
+ * Excel reads them the same way.
+ */
+function isFormula(cell: string): boolean {
+  return /^[=＝]/.test(cell)
+    || /^[@＠].*[(（|｜]/s.test(cell)
+    || (/^[+\-＋－]/.test(cell) && !SIGNED_VALUE.test(cell));
+}
 
 /**
  * Keeps a cell from running as a formula by marking it as text with a leading `'`.
@@ -15,7 +26,7 @@ const FORMULA = /^(?:[=＝]|[@＠].*[(|]|[+\-＋－].*[(|+\-*/^&＋－])/;
  * rest of the sheet to a URL, the same leak that rendering images as links prevents.
  */
 function asText(cell: string): string {
-  return FORMULA.test(cell) ? `'${cell}` : cell;
+  return isFormula(cell) ? `'${cell}` : cell;
 }
 
 function lines({ headers, rows }: ChatTableData, toLine: (cells: string[]) => string, newline: string): string {

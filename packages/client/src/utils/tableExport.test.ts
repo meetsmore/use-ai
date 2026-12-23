@@ -30,14 +30,21 @@ describe('tableToCsv', () => {
 describe('formula cells', () => {
   const cellOf = (cell: string) => tableToTsv({ headers: [cell], rows: [] });
 
-  for (const cell of ['=1+1', '=HYPERLINK("https://x.test")', '+SUM(A1)', '-cmd|x', '@SUM(A1)', '＝A1', '+81-90-0000-0000', '-1/2']) {
+  for (const cell of ['=1+1', '=HYPERLINK("https://x.test")', '+SUM(A1)', '-cmd|x', '@SUM(A1)', '＝A1', '+81-90-0000-0000', '-1/2',
+    '-5% / month', '- none', '-B2', '-1 SUM(A1)', '-1 (SUM(A1))', '-1+A1']) {
     test(`marks ${cell} as text`, () => {
       expect(cellOf(cell)).toBe(`'${cell}`);
       expect(tableToCsv({ headers: [cell], rows: [] })).toContain(`'`);
     });
   }
 
-  for (const cell of ['-', '-5%', '+1,500', '-1.5', '@name', '@scope/pkg', '090-0000-0000', 'a=b', '(3)']) {
+  test('marks a formula with a line break in it', () => {
+    for (const cell of ['+\nHYPERLINK("https://x.test")', '@\nSUM(A1)']) {
+      expect(tableToCsv({ headers: [cell], rows: [] })).toContain(`"'${cell[0]}`);
+    }
+  });
+
+  for (const cell of ['-', '-5%', '+1,500', '-1.5', '--', '-1.5e-3', '-¥1,500', '-3 days', '-10% (YoY)', '-1,500円（税込）', '@name', '@scope/pkg', '090-0000-0000', 'a=b', '(3)']) {
     test(`leaves ${cell} unchanged`, () => {
       expect(cellOf(cell)).toBe(cell);
     });

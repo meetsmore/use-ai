@@ -21,11 +21,16 @@ function DownloadMenu({ table }: { table: ChatTableData }) {
   const strings = useStrings();
   const { tableExporters } = useChatRenderers();
   const { isOpen, toggle, close, Backdrop } = useDropdownState({ backdropZIndex: MENU_Z_INDEX - 1 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Under the last table of an answer the menu opens below the visible messages.
   useEffect(() => {
-    if (isOpen) menuRef.current?.scrollIntoView({ block: 'nearest' });
+    if (!isOpen) return;
+    // Under the last table of an answer the menu opens below the visible messages.
+    menuRef.current?.scrollIntoView({ block: 'nearest' });
+    // Escape only reaches the menu from inside it, and Safari does not focus a
+    // button that is clicked.
+    menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
   }, [isOpen]);
 
   const exporters: Record<string, ChatTableExporter> = {
@@ -44,10 +49,12 @@ function DownloadMenu({ table }: { table: ChatTableData }) {
           // The menu takes this Escape; whatever contains the chat stays open.
           e.stopPropagation();
           close();
+          buttonRef.current?.focus({ preventScroll: true });
         }
       }}
     >
       <button
+        ref={buttonRef}
         type="button"
         data-testid="table-download-button"
         onClick={toggle}
