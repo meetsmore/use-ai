@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { LocalStorageChatRepository } from './LocalStorageChatRepository';
 import type { Chat } from './types';
+import { storeNewChat } from '../../../test/store-new-chat';
 
 class MockStorage implements Storage {
   private data: Map<string, string> = new Map();
@@ -40,14 +41,9 @@ describe('LocalStorageChatRepository', () => {
     repository = new LocalStorageChatRepository(storage);
   });
 
-  describe('createChat', () => {
-    it('should create a new chat with a unique ID', async () => {
-      const chatId = await repository.createChat();
-      expect(chatId).toMatch(/^chat_\d+_[a-z0-9]+$/);
-    });
-
-    it('should create a chat with a title', async () => {
-      const chatId = await repository.createChat({ title: 'Test Chat' });
+  describe('a new chat', () => {
+    it('should keep its title', async () => {
+      const chatId = await storeNewChat(repository, { title: 'Test Chat' });
       const chat = await repository.loadChat(chatId);
 
       expect(chat).not.toBeNull();
@@ -55,21 +51,21 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should persist the agent the chat is bound to', async () => {
-      const chatId = await repository.createChat({ agent: 'document-agent' });
+      const chatId = await storeNewChat(repository, { agent: 'document-agent' });
 
       expect((await repository.loadChat(chatId))!.agent).toBe('document-agent');
       expect((await repository.listChats())[0].agent).toBe('document-agent');
     });
 
-    it('should initialize chat with empty messages', async () => {
-      const chatId = await repository.createChat();
+    it('should keep its empty messages', async () => {
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       expect(chat!.messages).toEqual([]);
     });
 
     it('should add chat ID to index', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chats = await repository.listChats();
 
       expect(chats).toHaveLength(1);
@@ -84,7 +80,7 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should load an existing chat', async () => {
-      const chatId = await repository.createChat({ title: 'My Chat' });
+      const chatId = await storeNewChat(repository, { title: 'My Chat' });
       const chat = await repository.loadChat(chatId);
 
       expect(chat).not.toBeNull();
@@ -93,7 +89,7 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should deserialize dates correctly', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       expect(chat!.createdAt).toBeInstanceOf(Date);
@@ -101,7 +97,7 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should deserialize message dates correctly', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       if (chat) {
@@ -121,7 +117,7 @@ describe('LocalStorageChatRepository', () => {
 
   describe('saveChat', () => {
     it('should save a chat', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       chat!.messages.push({
@@ -139,7 +135,7 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should update the updatedAt timestamp', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
       const originalUpdatedAt = chat!.updatedAt;
 
@@ -152,9 +148,49 @@ describe('LocalStorageChatRepository', () => {
     });
   });
 
+  describe('saveChat of a chat it does not have', () => {
+    const newChat = (id: string): Chat => ({
+      id,
+      title: id,
+      messages: [{ id: `${id}-m`, role: 'user', content: 'question', createdAt: new Date() }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const storedKeys = () => Array.from({ length: storage.length }, (_, index) => storage.key(index)!)
+      .filter(key => key.startsWith('use-ai:chat:'));
+
+    it('stores it as a new chat and lists it', async () => {
+      await repository.saveChat(newChat('a'));
+      expect((await repository.listChats()).map(chat => chat.id)).toEqual(['a']);
+      expect((await repository.loadChat('a'))!.messages).toHaveLength(1);
+    });
+
+    it('lists every chat when two are saved at the same time', async () => {
+      await Promise.all([repository.saveChat(newChat('a')), repository.saveChat(newChat('b'))]);
+      expect((await repository.listChats()).map(chat => chat.id).sort()).toEqual(['a', 'b']);
+    });
+
+    it('keeps the limit when two are saved at the same time', async () => {
+      const limited = new LocalStorageChatRepository(storage, 2);
+      await limited.saveChat(newChat('old'));
+      await Promise.all([limited.saveChat(newChat('a')), limited.saveChat(newChat('b'))]);
+      expect(storedKeys().length).toBe(2);
+      expect((await limited.listChats()).map(chat => chat.id).sort()).toEqual(['a', 'b']);
+    });
+
+    it('goes on saving after a save failed', async () => {
+      const setItem = storage.setItem.bind(storage);
+      storage.setItem = () => { throw new Error('quota exceeded'); };
+      await expect(repository.saveChat(newChat('a'))).rejects.toThrow('quota exceeded');
+      storage.setItem = setItem;
+      await repository.saveChat(newChat('b'));
+      expect((await repository.listChats()).map(chat => chat.id)).toEqual(['b']);
+    });
+  });
+
   describe('deleteChat', () => {
     it('should delete a chat', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       await repository.deleteChat(chatId);
 
       const chat = await repository.loadChat(chatId);
@@ -162,7 +198,7 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should remove chat from index', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       await repository.deleteChat(chatId);
 
       const chats = await repository.listChats();
@@ -181,8 +217,8 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should list all chats without messages', async () => {
-      const chatId1 = await repository.createChat({ title: 'Chat 1' });
-      const chatId2 = await repository.createChat({ title: 'Chat 2' });
+      const chatId1 = await storeNewChat(repository, { title: 'Chat 1' });
+      const chatId2 = await storeNewChat(repository, { title: 'Chat 2' });
 
       const chats = await repository.listChats();
 
@@ -192,9 +228,9 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should sort chats by updatedAt descending', async () => {
-      const chatId1 = await repository.createChat({ title: 'Chat 1' });
+      const chatId1 = await storeNewChat(repository, { title: 'Chat 1' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      const chatId2 = await repository.createChat({ title: 'Chat 2' });
+      const chatId2 = await storeNewChat(repository, { title: 'Chat 2' });
 
       const chats = await repository.listChats();
 
@@ -203,20 +239,20 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should respect limit option', async () => {
-      await repository.createChat({ title: 'Chat 1' });
-      await repository.createChat({ title: 'Chat 2' });
-      await repository.createChat({ title: 'Chat 3' });
+      await storeNewChat(repository, { title: 'Chat 1' });
+      await storeNewChat(repository, { title: 'Chat 2' });
+      await storeNewChat(repository, { title: 'Chat 3' });
 
       const chats = await repository.listChats({ limit: 2 });
       expect(chats).toHaveLength(2);
     });
 
     it('should respect offset option', async () => {
-      await repository.createChat({ title: 'Chat 1' });
+      await storeNewChat(repository, { title: 'Chat 1' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      await repository.createChat({ title: 'Chat 2' });
+      await storeNewChat(repository, { title: 'Chat 2' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      await repository.createChat({ title: 'Chat 3' });
+      await storeNewChat(repository, { title: 'Chat 3' });
 
       const chats = await repository.listChats({ offset: 1 });
       expect(chats).toHaveLength(2);
@@ -224,11 +260,11 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should respect both limit and offset', async () => {
-      await repository.createChat({ title: 'Chat 1' });
+      await storeNewChat(repository, { title: 'Chat 1' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      await repository.createChat({ title: 'Chat 2' });
+      await storeNewChat(repository, { title: 'Chat 2' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      await repository.createChat({ title: 'Chat 3' });
+      await storeNewChat(repository, { title: 'Chat 3' });
 
       const chats = await repository.listChats({ offset: 1, limit: 1 });
       expect(chats).toHaveLength(1);
@@ -238,9 +274,9 @@ describe('LocalStorageChatRepository', () => {
 
   describe('deleteAll', () => {
     it('should delete all chats', async () => {
-      await repository.createChat({ title: 'Chat 1' });
-      await repository.createChat({ title: 'Chat 2' });
-      await repository.createChat({ title: 'Chat 3' });
+      await storeNewChat(repository, { title: 'Chat 1' });
+      await storeNewChat(repository, { title: 'Chat 2' });
+      await storeNewChat(repository, { title: 'Chat 3' });
 
       await repository.deleteAll();
 
@@ -249,8 +285,8 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should clear the index', async () => {
-      const chatId1 = await repository.createChat();
-      const chatId2 = await repository.createChat();
+      const chatId1 = await storeNewChat(repository);
+      const chatId2 = await storeNewChat(repository);
 
       await repository.deleteAll();
 
@@ -264,7 +300,7 @@ describe('LocalStorageChatRepository', () => {
 
   describe('metadata', () => {
     it('should create chat with initial metadata', async () => {
-      const chatId = await repository.createChat({
+      const chatId = await storeNewChat(repository, {
         title: 'Test Chat',
         metadata: { source: 'test', priority: 'high' },
       });
@@ -275,47 +311,15 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should create chat without metadata when not provided', async () => {
-      const chatId = await repository.createChat({ title: 'Test Chat' });
+      const chatId = await storeNewChat(repository, { title: 'Test Chat' });
       const chat = await repository.loadChat(chatId);
 
       expect(chat).not.toBeNull();
       expect(chat!.metadata).toBeUndefined();
     });
 
-    it('should update metadata (merge by default)', async () => {
-      const chatId = await repository.createChat({
-        metadata: { existing: 'value', toOverwrite: 'old' },
-      });
-
-      await repository.updateMetadata(chatId, { new: 'value', toOverwrite: 'new' });
-
-      const chat = await repository.loadChat(chatId);
-      expect(chat!.metadata).toEqual({
-        existing: 'value',
-        new: 'value',
-        toOverwrite: 'new',
-      });
-    });
-
-    it('should update metadata (overwrite mode)', async () => {
-      const chatId = await repository.createChat({
-        metadata: { existing: 'value', toRemove: 'old' },
-      });
-
-      await repository.updateMetadata(chatId, { replacement: 'only' }, true);
-
-      const chat = await repository.loadChat(chatId);
-      expect(chat!.metadata).toEqual({ replacement: 'only' });
-    });
-
-    it('should throw when updating metadata for non-existent chat', async () => {
-      await expect(
-        repository.updateMetadata('non-existent-id', { key: 'value' })
-      ).rejects.toThrow('Chat not found: non-existent-id');
-    });
-
     it('should persist metadata through save/load cycle', async () => {
-      const chatId = await repository.createChat({
+      const chatId = await storeNewChat(repository, {
         metadata: { documentType: 'invoice', extractFields: ['vendor', 'amount'] },
       });
 
@@ -338,11 +342,11 @@ describe('LocalStorageChatRepository', () => {
     });
 
     it('should include metadata in listChats results', async () => {
-      await repository.createChat({
+      await storeNewChat(repository, {
         title: 'Chat 1',
         metadata: { source: 'programmatic' },
       });
-      await repository.createChat({
+      await storeNewChat(repository, {
         title: 'Chat 2',
         metadata: { source: 'manual' },
       });
@@ -367,7 +371,7 @@ describe('LocalStorageChatRepository', () => {
         nullValue: null,
       };
 
-      const chatId = await repository.createChat({ metadata: complexMetadata });
+      const chatId = await storeNewChat(repository, { metadata: complexMetadata });
       const chat = await repository.loadChat(chatId);
 
       expect(chat!.metadata).toEqual(complexMetadata);
@@ -378,15 +382,15 @@ describe('LocalStorageChatRepository', () => {
     it('should enforce max chats limit when creating new chat', async () => {
       const smallRepository = new LocalStorageChatRepository(storage, 3);
 
-      const chatId1 = await smallRepository.createChat({ title: 'Chat 1' });
+      const chatId1 = await storeNewChat(smallRepository, { title: 'Chat 1' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      const chatId2 = await smallRepository.createChat({ title: 'Chat 2' });
+      const chatId2 = await storeNewChat(smallRepository, { title: 'Chat 2' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      const chatId3 = await smallRepository.createChat({ title: 'Chat 3' });
+      const chatId3 = await storeNewChat(smallRepository, { title: 'Chat 3' });
       await new Promise(resolve => setTimeout(resolve, 10));
 
       // This should delete Chat 1 (oldest)
-      const chatId4 = await smallRepository.createChat({ title: 'Chat 4' });
+      const chatId4 = await storeNewChat(smallRepository, { title: 'Chat 4' });
 
       const chats = await smallRepository.listChats();
       expect(chats).toHaveLength(3);
@@ -401,9 +405,9 @@ describe('LocalStorageChatRepository', () => {
     it('should delete oldest chat by updatedAt', async () => {
       const smallRepository = new LocalStorageChatRepository(storage, 2);
 
-      const chatId1 = await smallRepository.createChat({ title: 'Chat 1' });
+      const chatId1 = await storeNewChat(smallRepository, { title: 'Chat 1' });
       await new Promise(resolve => setTimeout(resolve, 10));
-      const chatId2 = await smallRepository.createChat({ title: 'Chat 2' });
+      const chatId2 = await storeNewChat(smallRepository, { title: 'Chat 2' });
       await new Promise(resolve => setTimeout(resolve, 10));
 
       // Update chat 1 so it's now the newest
@@ -426,7 +430,7 @@ describe('LocalStorageChatRepository', () => {
       expect(chat1Loaded!.updatedAt.getTime()).toBeGreaterThan(chat2Loaded!.updatedAt.getTime());
 
       // This should delete Chat 2 (now the oldest by updatedAt)
-      const chatId3 = await smallRepository.createChat({ title: 'Chat 3' });
+      const chatId3 = await storeNewChat(smallRepository, { title: 'Chat 3' });
 
       const chats = await smallRepository.listChats();
       expect(chats).toHaveLength(2);
@@ -445,7 +449,7 @@ describe('LocalStorageChatRepository', () => {
 
       const chatIds: string[] = [];
       for (let i = 0; i < 5; i++) {
-        chatIds.push(await smallRepository.createChat({ title: `Chat ${i + 1}` }));
+        chatIds.push(await storeNewChat(smallRepository, { title: `Chat ${i + 1}` }));
         await new Promise(resolve => setTimeout(resolve, 10));
       }
 
@@ -473,7 +477,7 @@ describe('LocalStorageChatRepository', () => {
       // Create 21 chats
       const chatIds: string[] = [];
       for (let i = 0; i < 21; i++) {
-        chatIds.push(await defaultRepository.createChat({ title: `Chat ${i + 1}` }));
+        chatIds.push(await storeNewChat(defaultRepository, { title: `Chat ${i + 1}` }));
         await new Promise(resolve => setTimeout(resolve, 5));
       }
 

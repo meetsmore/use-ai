@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { renderHook, waitFor } from '@testing-library/react';
 import React, { ReactNode } from 'react';
-import { UseAIProvider } from '../src/providers/useAIProvider';
+
 import { useAI } from '../src/useAI';
 import { defineTool } from '../src/defineTool';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import {
   setupMockWebSocket,
   restoreMockWebSocket,
   simulateToolCall,
+  UseAIProvider,
   findSentMessage,
 } from './integration-test-utils';
 
@@ -66,7 +67,7 @@ describe('Invisible components', () => {
 
     // Simulate a tool call from server
     const toolCallId = 'test-call-123';
-    simulateToolCall(toolCallId, 'testTool', { value: 'test' });
+    await simulateToolCall(toolCallId, 'testTool', { value: 'test' });
 
     // Wait for tool result to be sent
     await waitFor(() => {
@@ -111,7 +112,7 @@ describe('Invisible components', () => {
 
     // Simulate a tool call
     const toolCallId = 'test-call-456';
-    simulateToolCall(toolCallId, 'testTool', { value: 'test' });
+    await simulateToolCall(toolCallId, 'testTool', { value: 'test' });
 
     // Wait a bit
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -157,7 +158,7 @@ describe('Invisible components', () => {
 
     // Simulate a tool call
     const toolCallId = 'test-call-789';
-    simulateToolCall(toolCallId, 'errorTool', { value: 'test' });
+    await simulateToolCall(toolCallId, 'errorTool', { value: 'test' });
 
     // Error result should be sent immediately without waiting for render
     await waitFor(() => {

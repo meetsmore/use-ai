@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import type { ChatRepository, Chat } from '../src/types';
 import { LocalStorageChatRepository } from '../src/providers/chatRepository/LocalStorageChatRepository';
+import { storeNewChat } from './store-new-chat';
 
 // Create a mock localStorage for testing
 class MockLocalStorage implements Storage {
@@ -47,7 +48,7 @@ describe('Chat & Conversation Management', () => {
 
   describe('Chat history is automatically persisted to localStorage by default', () => {
     it('should persist chat messages to repository', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       chat!.messages.push({
@@ -67,8 +68,8 @@ describe('Chat & Conversation Management', () => {
 
   describe('Users can create multiple chats and switch between them', () => {
     it('should create multiple independent chats', async () => {
-      const chat1 = await repository.createChat({ title: 'Chat 1' });
-      const chat2 = await repository.createChat({ title: 'Chat 2' });
+      const chat1 = await storeNewChat(repository, { title: 'Chat 1' });
+      const chat2 = await storeNewChat(repository, { title: 'Chat 2' });
 
       expect(chat1).not.toBe(chat2);
 
@@ -80,8 +81,8 @@ describe('Chat & Conversation Management', () => {
     });
 
     it('should maintain separate message histories for each chat', async () => {
-      const chat1 = await repository.createChat();
-      const chat2 = await repository.createChat();
+      const chat1 = await storeNewChat(repository);
+      const chat2 = await storeNewChat(repository);
 
       const loaded1 = await repository.loadChat(chat1);
       loaded1!.messages.push({
@@ -111,14 +112,14 @@ describe('Chat & Conversation Management', () => {
 
   describe('Chat titles are auto-generated from the first user message', () => {
     it('should store chat without title initially', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       expect(chat?.title).toBeUndefined();
     });
 
     it('should allow title to be set on chat', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       chat!.title = 'Generated Title';
@@ -132,7 +133,7 @@ describe('Chat & Conversation Management', () => {
   describe('A maximum of 20 chats are stored by default', () => {
     it('should list chats with pagination support', async () => {
       for (let i = 0; i < 15; i++) {
-        await repository.createChat({ title: `Chat ${i}` });
+        await storeNewChat(repository, { title: `Chat ${i}` });
       }
 
       const firstPage = await repository.listChats({ limit: 10, offset: 0 });
@@ -144,7 +145,7 @@ describe('Chat & Conversation Management', () => {
 
     it('should enforce max chat limit by deleting oldest chats', async () => {
       for (let i = 0; i < 25; i++) {
-        await repository.createChat({ title: `Chat ${i}` });
+        await storeNewChat(repository, { title: `Chat ${i}` });
       }
 
       const allChats = await repository.listChats();
@@ -162,7 +163,7 @@ describe('Chat & Conversation Management', () => {
 
   describe('Users can delete individual chats from the history', () => {
     it('should delete individual chats', async () => {
-      const chatId = await repository.createChat({ title: 'Test Chat' });
+      const chatId = await storeNewChat(repository, { title: 'Test Chat' });
       let chats = await repository.listChats();
       expect(chats.some(c => c.id === chatId)).toBe(true);
 
@@ -172,9 +173,9 @@ describe('Chat & Conversation Management', () => {
     });
 
     it('should not affect other chats when deleting one', async () => {
-      const chat1 = await repository.createChat({ title: 'Chat 1' });
-      const chat2 = await repository.createChat({ title: 'Chat 2' });
-      const chat3 = await repository.createChat({ title: 'Chat 3' });
+      const chat1 = await storeNewChat(repository, { title: 'Chat 1' });
+      const chat2 = await storeNewChat(repository, { title: 'Chat 2' });
+      const chat3 = await storeNewChat(repository, { title: 'Chat 3' });
 
       await repository.deleteChat(chat2);
 
@@ -188,7 +189,7 @@ describe('Chat & Conversation Management', () => {
 
   describe('Chat messages persist across page reloads', () => {
     it('should persist and reload chat messages', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       const messages = [
@@ -208,7 +209,7 @@ describe('Chat & Conversation Management', () => {
 
   describe('Full conversation context is maintained when resuming chats', () => {
     it('should maintain full conversation history when loading chat', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       const conversationHistory = [
@@ -232,7 +233,7 @@ describe('Chat & Conversation Management', () => {
     });
 
     it('should preserve message order and timestamps', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       const now = Date.now();
@@ -254,7 +255,6 @@ describe('Chat & Conversation Management', () => {
 
   describe('Custom chat storage backends can be implemented via the ChatRepository interface', () => {
     it('should implement ChatRepository interface correctly', async () => {
-      expect(typeof repository.createChat).toBe('function');
       expect(typeof repository.loadChat).toBe('function');
       expect(typeof repository.saveChat).toBe('function');
       expect(typeof repository.deleteChat).toBe('function');
@@ -265,13 +265,6 @@ describe('Chat & Conversation Management', () => {
     it('should support custom implementation with different storage', async () => {
       class InMemoryRepository implements ChatRepository {
         private storage = new Map<string, Chat>();
-
-        async createChat() {
-          const id = `mem_${Date.now()}`;
-          const now = new Date();
-          this.storage.set(id, { id, messages: [], createdAt: now, updatedAt: now });
-          return id;
-        }
 
         async loadChat(id: string) {
           return this.storage.get(id) || null;
@@ -296,11 +289,10 @@ describe('Chat & Conversation Management', () => {
       }
 
       const customRepo = new InMemoryRepository();
-      const chatId = await customRepo.createChat();
+      const chatId = await storeNewChat(customRepo);
       const chat = await customRepo.loadChat(chatId);
 
-      expect(chat).toBeDefined();
-      expect(chat?.id).toContain('mem_');
+      expect(chat?.id).toBe(chatId);
     });
   });
 });

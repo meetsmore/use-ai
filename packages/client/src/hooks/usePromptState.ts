@@ -1,13 +1,8 @@
-import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
-import type { UseAIClient } from '../client';
+import { useState, useCallback, useRef, useMemo } from 'react';
 
 export interface UsePromptStateOptions {
   /** System prompt to include in state */
   systemPrompt?: string;
-  /** Reference to the UseAIClient for state updates */
-  clientRef: React.MutableRefObject<UseAIClient | null>;
-  /** Whether the client is connected to the server */
-  connected: boolean;
 }
 
 export interface UsePromptStateReturn {
@@ -15,7 +10,7 @@ export interface UsePromptStateReturn {
   updatePrompt: (id: string, prompt?: string, suggestions?: string[]) => void;
   /** All suggestions aggregated from registered components */
   aggregatedSuggestions: string[];
-  /** Builds the aggregated state from all registered prompts */
+  /** Builds the state from the system prompt and the prompts registered now. Read when something is sent. */
   buildStateFromPrompts: () => { context: string } | null;
 }
 
@@ -24,13 +19,13 @@ export interface UsePromptStateReturn {
  *
  * Handles:
  * - Storing prompts and suggestions per component
- * - Updating client state when prompts change
  * - Aggregating suggestions from all components
+ *
+ * The prompts are kept here only. What goes to the server is built from them when it is
+ * sent (`buildStateFromPrompts`), so a prompt that changes tells nobody.
  */
 export function usePromptState({
   systemPrompt,
-  clientRef,
-  connected,
 }: UsePromptStateOptions): UsePromptStateReturn {
   const promptsRef = useRef<Map<string, string>>(new Map());
   const suggestionsRef = useRef<Map<string, string[]>>(new Map());
@@ -50,13 +45,6 @@ export function usePromptState({
     return promptParts.length > 0 ? { context: promptParts.join('\n\n---\n\n') } : null;
   }, [systemPrompt]);
 
-  // Sync system prompt to client when connected
-  useEffect(() => {
-    if (connected && clientRef.current && systemPrompt) {
-      clientRef.current.updateState(buildStateFromPrompts());
-    }
-  }, [connected, clientRef, systemPrompt, buildStateFromPrompts]);
-
   const updatePrompt = useCallback((id: string, prompt?: string, suggestions?: string[]) => {
     if (prompt) {
       promptsRef.current.set(id, prompt);
@@ -72,14 +60,7 @@ export function usePromptState({
       suggestionsRef.current.delete(id);
       if (hadSuggestions) setSuggestionsVersion(v => v + 1);
     }
-
-    // Update client state immediately when prompts change
-    // `connected` in deps ensures this callback reference changes when connection is established,
-    // triggering useAI's effect to re-run and sync prompts to the client
-    if (clientRef.current) {
-      clientRef.current.updateState(buildStateFromPrompts());
-    }
-  }, [buildStateFromPrompts, clientRef, connected]);
+  }, []);
 
   const aggregatedSuggestions = useMemo(() => {
     const allSuggestions: string[] = [];

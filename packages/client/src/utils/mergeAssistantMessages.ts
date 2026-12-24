@@ -23,9 +23,9 @@ export type MergedMessage = PersistedMessage & { sourceMessages: PersistedMessag
  *   into the final text-only assistant message of the same turn
  * - Reasoning parts from all steps are collected into the merged message
  * - A user message marks the boundary between turns
- * - `info` notices (e.g. the abort bubble) are standalone system messages: they
- *   are never merged into assistant turn content, and they flush any pending
- *   text into its own message first so it doesn't fold into the notice.
+ * - `info` notices (e.g. the abort bubble) and `error` messages are standalone
+ *   system messages: they are never merged into assistant turn content, and they
+ *   flush any pending text into its own message first so it doesn't fold into them.
  */
 export function mergeAssistantMessagesForDisplay(messages: PersistedMessage[]): MergedMessage[] {
   const result: MergedMessage[] = [];
@@ -66,7 +66,7 @@ export function mergeAssistantMessagesForDisplay(messages: PersistedMessage[]): 
       continue;
     }
 
-    if (msg.displayMode === 'info') {
+    if (msg.displayMode === 'info' || msg.displayMode === 'error') {
       // System notice — flush the in-progress assistant text as its own
       // message, then keep the notice standalone (no merge, no displayMode leak).
       // A turn stopped before it said anything has only tool calls and their

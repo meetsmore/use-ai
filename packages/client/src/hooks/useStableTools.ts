@@ -111,7 +111,10 @@ function createStableToolWrapper(
     _zodSchema: tool._zodSchema,
     fn: stableHandler,
     _options: tool._options,
-    _toToolDefinition: tool._toToolDefinition.bind(tool),
+    // The definition of the tool as it is now: a description or a schema that changed since
+    // the wrapper was made goes to the server with the next send.
+    _toToolDefinition: (definitionName: string) =>
+      (latestToolsRef.current[name] ?? tool)._toToolDefinition(definitionName),
     _execute: stableExecute,
   };
 }

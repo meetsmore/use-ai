@@ -1,7 +1,7 @@
 export { useAI } from './useAI';
 export { UseAIProvider, useAIContext } from './providers/useAIProvider';
 export { UseAIClient } from './client';
-export type { RunTarget, ToolResultHandler } from './client';
+export type { ClientPage, RunTarget, RunStepHandler, ServerInfo, ToolResultHandler } from './client';
 export { SocketIOTransport, WebSocketTransport } from './transport';
 export type { UseAITransport, WebSocketTransportOptions } from './transport';
 export { defineTool, executeDefinedTool, convertToolsToDefinitions } from './defineTool';
@@ -90,7 +90,7 @@ export type {
   UseAIProviderOptions,
   ForwardedPropsProviderContext,
 } from './providers/useAIProvider';
-export type { SendMessageOptions } from './hooks/useMessageQueue';
+export type { SendMessageOptions } from './providers/chat/messageQueue';
 export type { DefinedTool, ToolsDefinition, ToolOptions, ToolAnnotations, ToolExecutionContext } from './defineTool';
 
 // Chat persistence
@@ -117,7 +117,8 @@ export { EmbedFileUploadBackend } from './fileUpload/EmbedFileUploadBackend';
 export { DEFAULT_MAX_FILE_SIZE } from './fileUpload/types';
 export { useFileUpload } from './hooks/useFileUpload';
 export { matchesMimeType, findTransformerPattern } from './fileUpload/mimeTypeMatcher';
-export { processAttachments, clearTransformationCache } from './fileUpload/processAttachments';
+export { processAttachments } from './fileUpload/processAttachments';
+export type { TransformationCache, TransformFiles } from './fileUpload/processAttachments';
 export type {
   FileUploadBackend,
   FileUploadResult,
@@ -154,11 +155,10 @@ export type {
 } from './hooks/useSlashCommands';
 
 // Chat management
-export { useChatManagement } from './hooks/useChatManagement';
-export type {
-  UseChatManagementOptions,
-  UseChatManagementReturn,
-} from './hooks/useChatManagement';
+export type { InitialChat, ChatStatus } from './providers/chat/chatStore';
+// For a chat UI of the app's own: whether a rejected send left its message out of the chat.
+export { isMessageNotAdded } from './utils/sendErrors';
+export type { ChatSaveStatus } from './providers/chat/chatWriteQueue';
 
 // Agent selection
 export { useAgentSelection } from './hooks/useAgentSelection';
@@ -174,15 +174,9 @@ export type {
   UseCommandManagementReturn,
 } from './hooks/useCommandManagement';
 
-// Tool system (registry + execution + waiters)
-export { useToolSystem } from './hooks/useToolSystem';
-export type {
-  RegisterToolsOptions,
-  PendingToolApproval,
-  ModifiedToolArgs,
-  UseToolSystemOptions,
-  UseToolSystemReturn,
-} from './hooks/useToolSystem';
+// Tools and approvals
+export type { RegisterToolsOptions } from './hooks/useToolRegistry';
+export type { PendingToolApproval, ModifiedToolArgs } from './providers/chat/runToolCalls';
 
 // Prompt state
 export { usePromptState } from './hooks/usePromptState';
@@ -191,29 +185,12 @@ export type {
   UsePromptStateReturn,
 } from './hooks/usePromptState';
 
-// Server events
-export { useServerEvents } from './hooks/useServerEvents';
+// What a run streams
 export type {
-  UseServerEventsOptions,
-  UseServerEventsReturn,
   ExecutingToolDisplay,
   ChatStreamingPart,
   ChatToolCallStatus,
-} from './hooks/useServerEvents';
-
-// Message queue
-export { useMessageQueue } from './hooks/useMessageQueue';
-export type {
-  UseMessageQueueOptions,
-  UseMessageQueueReturn,
-} from './hooks/useMessageQueue';
-
-// Feedback
-export { useFeedback } from './hooks/useFeedback';
-export type {
-  UseFeedbackOptions,
-  UseFeedbackReturn,
-} from './hooks/useFeedback';
+} from './providers/chat/runStream';
 
 // Tool stabilization
 export { useStableTools } from './hooks/useStableTools';

@@ -336,7 +336,7 @@ describe('extractTurnMessages', () => {
         } as Message,
       ];
 
-      const turnMessages = extractTurnMessages(messages, 0);
+      const turnMessages = extractTurnMessages(messages);
 
       // Should extract assistant (with toolCalls + reasoning) + tool result
       // Final text-only assistant is excluded
@@ -366,17 +366,15 @@ describe('extractTurnMessages', () => {
         } as Message,
       ];
 
-      const turnMessages = extractTurnMessages(messages, 0);
+      const turnMessages = extractTurnMessages(messages);
 
       expect(turnMessages).toHaveLength(2);
       expect(turnMessages[0].reasoningParts).toBeUndefined();
     });
 
-    it('should respect startIndex parameter', () => {
+    it('should leave out a message that is not a tool-call step', () => {
       const messages: Message[] = [
-        // Before startIndex — should be ignored
         { id: 'user_0', role: 'user', content: 'Hello' } as Message,
-        // After startIndex
         {
           id: 'ast_1',
           role: 'assistant',
@@ -394,7 +392,7 @@ describe('extractTurnMessages', () => {
         } as Message,
       ];
 
-      const turnMessages = extractTurnMessages(messages, 1);
+      const turnMessages = extractTurnMessages(messages);
 
       expect(turnMessages).toHaveLength(2);
       expect(turnMessages[0].reasoningParts).toHaveLength(1);

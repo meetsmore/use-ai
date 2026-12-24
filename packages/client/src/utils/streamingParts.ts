@@ -1,4 +1,4 @@
-import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import type { ChatStreamingPart } from '../providers/chat/runStream';
 import type { ReasoningPart } from '../types';
 
 /**

@@ -6,6 +6,7 @@ import type { UseAIForwardedProps } from '../types';
 import { z } from 'zod';
 import type { ForwardedPropsProviderContext } from './useAIProvider';
 import type { PersistedMessage } from './chatRepository/types';
+import { storeNewChat } from '../../test/store-new-chat';
 
 // Store event handlers and captured data
 let eventHandlers: Record<string, Function[]> = {};
@@ -38,6 +39,12 @@ function createMockSocket() {
 }
 
 function emitSocketEvent(event: string, ...args: unknown[]) {
+  // Like the server: every event of a run carries the id of the run, here the one sent
+  // last unless the event names another.
+  if (event === 'event' && args[0] && typeof args[0] === 'object' && !('runId' in args[0])) {
+    const runId = (getLastRunAgentCall() as { data?: { runId?: string } } | undefined)?.data?.runId;
+    if (runId) args = [{ ...args[0], runId }, ...args.slice(1)];
+  }
   eventHandlers[event]?.forEach((handler) => handler(...args));
 }
 
@@ -592,7 +599,7 @@ describe('UseAIProvider send context when the chat changes during attachment pro
 
   test('run carries the history of the chat the send started in', async () => {
     const repository = new LocalStorageChatRepository();
-    const chatA = await repository.createChat();
+    const chatA = await storeNewChat(repository);
     const storedA = (await repository.loadChat(chatA))!;
     storedA.messages = [
       { id: 'a1', role: 'user', content: 'Earlier question', createdAt: new Date() },
@@ -632,7 +639,8 @@ describe('UseAIProvider send context when the chat changes during attachment pro
     const storedA = (await repository.loadChat(chatA))!;
     expect(storedA.messages).toHaveLength(1);
     expect(JSON.stringify(storedA.messages[0].content)).toContain('Hello from A');
-    expect((await repository.loadChat(chatB))!.messages).toHaveLength(0);
+    // B has no message: it was never written to the repository.
+    expect(await repository.loadChat(chatB)).toBeNull();
     expect(h.displayedMessages()).toHaveLength(0);
   });
 
@@ -809,7 +817,7 @@ describe('UseAIProvider chat-bound agent', () => {
 
   test('a bound chat with history keeps its agent after the global selection changes', async () => {
     const repository = new LocalStorageChatRepository();
-    const chatId = await repository.createChat({ agent: 'document-agent' });
+    const chatId = await storeNewChat(repository, { agent: 'document-agent' });
     const stored = (await repository.loadChat(chatId))!;
     stored.messages = [
       { id: 'm1', role: 'user', content: 'Here is the document', createdAt: new Date() },
@@ -838,6 +846,10 @@ describe('UseAIProvider chat-bound agent', () => {
     let chatId = '';
     await act(async () => {
       chatId = await first.createChat({ agent: 'document-agent' });
+    });
+    // A chat is written to the repository with its first message.
+    await act(async () => {
+      await first.sendMessage('Hello');
     });
     first.unmount();
 
@@ -929,12 +941,14 @@ describe('UseAIProvider run in flight when the chat changes', () => {
       sendMessage: SendFn | null;
       chat: ReturnType<typeof useAIContext>['chat'] | null;
       messages: PersistedMessage[];
-    } = { sendMessage: null, chat: null, messages: [] };
+      stopRun: () => void;
+    } = { sendMessage: null, chat: null, messages: [], stopRun: () => {} };
 
     function Consumer() {
-      const { chat, connected } = useAIContext();
+      const { chat, connected, stopRun } = useAIContext();
       const chatUI = React.useContext(__UseAIChatContext);
       latest.chat = chat;
+      latest.stopRun = stopRun;
       latest.messages = chatUI?.messages ?? [];
       useAI({
         prompt: 'Recorder',
@@ -1020,7 +1034,8 @@ describe('UseAIProvider run in flight when the chat changes', () => {
     });
     const storedA = (await repository.loadChat(chatA))!;
     expect(storedA.messages[3].content).toBe('Recorded for A');
-    expect((await repository.loadChat(chatB))!.messages).toHaveLength(0);
+    // B has no message: it was never written to the repository.
+    expect(await repository.loadChat(chatB)).toBeNull();
     expect(latest.messages).toHaveLength(0);
 
     await act(async () => {
@@ -1031,7 +1046,7 @@ describe('UseAIProvider run in flight when the chat changes', () => {
     expect(runB.data.messages).toEqual([expect.objectContaining({ role: 'user', content: 'Hello from B' })]);
   });
 
-  test('a run aborted after a chat switch still records its unanswered tool calls in its own chat', async () => {
+  test('a run stopped after a chat switch still records its unanswered tool calls in its own chat', async () => {
     const repository = new LocalStorageChatRepository();
     const { latest } = await renderWithTool(repository);
 
@@ -1057,7 +1072,7 @@ describe('UseAIProvider run in flight when the chat changes', () => {
     });
 
     await act(async () => {
-      emitSocketEvent('event', { type: 'RUN_ERROR', message: 'ABORTED' });
+      latest.stopRun();
     });
 
     await waitFor(async () => {
@@ -1067,7 +1082,8 @@ describe('UseAIProvider run in flight when the chat changes', () => {
     const storedA = (await repository.loadChat(chatA))!;
     const toolResult = storedA.messages.find((m) => m.role === 'tool')!;
     expect(JSON.stringify(toolResult.content)).toContain('aborted');
-    expect((await repository.loadChat(chatB))!.messages).toHaveLength(0);
+    // B has no message: it was never written to the repository.
+    expect(await repository.loadChat(chatB)).toBeNull();
   });
 });
 
@@ -1082,7 +1098,7 @@ describe('UseAIProvider metadata written by a file transformer', () => {
 
   /**
    * Renders a provider whose PDF transformer blocks until `releaseUpload()` is called, then
-   * writes `{ documentId }` to the chat in its context with `chat.updateMetadata`.
+   * writes `{ documentId }` to the displayed chat with `chat.updateMetadata`.
    */
   async function renderWithMetadataTransformer(repository: InstanceType<typeof LocalStorageChatRepository>) {
     let releaseUpload: () => void = () => {};
@@ -1120,7 +1136,7 @@ describe('UseAIProvider metadata written by a file transformer', () => {
               transform: async (files, context) => {
                 transformerChatIds.push(context.chat?.id);
                 await uploadGate;
-                await latest.chat!.updateMetadata({ documentId: 'doc-1' }, false, context.chat?.id);
+                await latest.chat!.updateMetadata({ documentId: 'doc-1' });
                 return files.map(() => 'TRANSFORMED');
               },
             },
@@ -1145,35 +1161,6 @@ describe('UseAIProvider metadata written by a file transformer', () => {
       releaseUpload: () => releaseUpload(),
     };
   }
-
-  test('lands on the chat the file is sent from after a switch', async () => {
-    const repository = new LocalStorageChatRepository();
-    const h = await renderWithMetadataTransformer(repository);
-    let chatA = '';
-    await act(async () => {
-      chatA = await h.createChat();
-    });
-
-    let sendPromise: Promise<void> = Promise.resolve();
-    await act(async () => {
-      sendPromise = h.sendMessage('Read this');
-    });
-    await waitFor(() => expect(h.transformerChatIds).toEqual([chatA]));
-    let chatB = '';
-    await act(async () => {
-      chatB = await h.createChat();
-    });
-    await act(async () => {
-      h.releaseUpload();
-      await sendPromise;
-    });
-
-    expect((await repository.loadChat(chatA))!.metadata).toEqual({ documentId: 'doc-1' });
-    expect((await repository.loadChat(chatB))!.metadata ?? {}).toEqual({});
-    expect(h.contexts[0].chatId).toBe(chatA);
-    expect(h.contexts[0].chat?.metadata).toEqual({ documentId: 'doc-1' });
-    expect(getRunAgentData().data.threadId).toBe(chatA);
-  });
 
   test('is seen by forwardedPropsProvider in the same send', async () => {
     const repository = new LocalStorageChatRepository();
@@ -1427,7 +1414,8 @@ describe('UseAIProvider thinking and streamed answer', () => {
     });
     const storedA = (await repository.loadChat(chatA))!;
     expect(storedA.messages[1].reasoningParts?.map((p) => p.text).join('')).toBe('Counting for A up to three');
-    expect((await repository.loadChat(chatB))!.messages).toHaveLength(0);
+    // B has no message: it was never written to the repository.
+    expect(await repository.loadChat(chatB)).toBeNull();
     expect(thinkingBlocks()).toBe(0);
     expect(shows('1 2 3 ALPHA')).toBe(false);
 

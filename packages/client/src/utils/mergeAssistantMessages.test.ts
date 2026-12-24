@@ -258,4 +258,30 @@ describe('mergeAssistantMessagesForDisplay', () => {
     expect(result[1].displayMode).toBeUndefined();
     expect(result[2].displayMode).toBe('info');
   });
+
+  it('keeps an error message standalone after a tool-call step', () => {
+    const result = mergeAssistantMessagesForDisplay([
+      msg({ id: '1', role: 'user', content: 'Delete 7' }),
+      msg({ id: '2', role: 'assistant', content: 'Deleting it.', toolCalls: [tc('t1', 'deleteItem')] }),
+      msg({ id: '3', role: 'tool', content: '{"deleted":7}', toolCallId: 't1' }),
+      msg({ id: '4', role: 'assistant', content: 'The service is busy.', displayMode: 'error' }),
+    ]);
+    // user, what the step said, the error on its own
+    expect(result).toHaveLength(3);
+    expect(result[1].content).toBe('Deleting it.');
+    expect(result[1].displayMode).toBeUndefined();
+    expect(result[2]).toMatchObject({ id: '4', content: 'The service is busy.', displayMode: 'error' });
+  });
+
+  it('gives the tool calls of a step that said nothing to the error message after it', () => {
+    const result = mergeAssistantMessagesForDisplay([
+      msg({ id: '1', role: 'user', content: 'Delete 7' }),
+      msg({ id: '2', role: 'assistant', content: '', toolCalls: [tc('t1', 'deleteItem')] }),
+      msg({ id: '3', role: 'tool', content: '{"deleted":7}', toolCallId: 't1' }),
+      msg({ id: '4', role: 'assistant', content: 'The service is busy.', displayMode: 'error' }),
+    ]);
+    expect(result).toHaveLength(2);
+    expect(result[1].content).toBe('The service is busy.');
+    expect(getTurnParts(result[1].sourceMessages).filter(part => part.kind === 'tool_call')).toHaveLength(1);
+  });
 });

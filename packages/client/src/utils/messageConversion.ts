@@ -8,9 +8,16 @@ import { getTextFromContent } from './messageContent';
  * so the server can reconstruct valid API messages.
  *
  * `info` messages (e.g. the "generation stopped" notice) are display-only and
- * dropped here so they never re-enter the AI context on reload/reconnect.
+ * dropped here so they never enter the AI context.
+ *
+ * @param sentContent - Returns a user message's content as it went to the model, when the
+ *   caller still has it. It is used in place of the saved content, which cannot hold an
+ *   attachment that was embedded in the message.
  */
-export function transformMessagesToClientFormat(persistedMessages: PersistedMessage[]): AGUIMessage[] {
+export function transformMessagesToClientFormat(
+  persistedMessages: PersistedMessage[],
+  sentContent?: (message: PersistedMessage) => MultimodalContent[] | undefined,
+): AGUIMessage[] {
   return persistedMessages
     .filter((msg) => msg.displayMode !== 'info')
     .map((msg): AGUIMessage => {
@@ -31,6 +38,14 @@ export function transformMessagesToClientFormat(persistedMessages: PersistedMess
           ...(msg.reasoningParts && msg.reasoningParts.length > 0 ? { reasoningParts: msg.reasoningParts } : {}),
         };
       case 'user': {
+        const sent = sentContent?.(msg);
+        if (sent) {
+          return {
+            id: msg.id,
+            role: 'user',
+            content: sent as unknown as Extract<AGUIMessage, { role: 'user' }>['content'],
+          };
+        }
         if (typeof msg.content === 'string') {
           return { id: msg.id, role: 'user', content: msg.content };
         }
@@ -78,22 +93,20 @@ export function transformMessagesToClientFormat(persistedMessages: PersistedMess
 
 /**
  * Extracts intermediate turn messages (assistant messages with tool calls and
- * tool result messages) from the client message history, starting from
- * `startIndex`. Converts them to `PersistedMessage[]` for storage.
+ * tool result messages) from the messages of a run (`UseAIClient.runMessages`).
+ * Converts them to `PersistedMessage[]` for storage.
  *
  * The final text-only assistant message is excluded here because it is
- * saved separately by `saveAIResponse`.
+ * saved separately (`StreamedRun.saveResponse`).
  *
- * Messages in `client._messages` are already in correct API order
+ * The messages are already in correct API order
  * (assistant(toolCalls) → tool results → assistant(text)) since the client
- * flushes per-step messages at STEP_FINISHED (or at RUN_FINISHED for
- * backward compatibility when the server does not emit step events).
+ * flushes per-step messages at STEP_FINISHED.
  */
-export function extractTurnMessages(messages: Message[], startIndex: number): PersistedMessage[] {
-  const turnSlice = messages.slice(startIndex);
+export function extractTurnMessages(messages: Message[]): PersistedMessage[] {
   const result: PersistedMessage[] = [];
 
-  for (const msg of turnSlice) {
+  for (const msg of messages) {
     if (msg.role === 'assistant' && 'toolCalls' in msg && msg.toolCalls) {
       const reasoningParts = ('reasoningParts' in msg && msg.reasoningParts)
         ? msg.reasoningParts as ReasoningPart[]

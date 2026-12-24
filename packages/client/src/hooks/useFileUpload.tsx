@@ -3,7 +3,7 @@ import type { FileAttachment, FileUploadConfig, FileProcessingState, FileTransfo
 import type { Chat } from '../providers/chatRepository/types';
 import { DEFAULT_MAX_FILE_SIZE } from '../fileUpload/types';
 import { findTransformerPattern } from '../fileUpload/mimeTypeMatcher';
-import { getTransformedContent } from '../fileUpload/processAttachments';
+import { getTransformedContent, type TransformFiles } from '../fileUpload/processAttachments';
 import { v4 as uuidv4 } from 'uuid';
 import { useTheme, useStrings } from '../theme';
 import { logger } from '../utils/logger';
@@ -78,6 +78,11 @@ function isTypeAccepted(mimeType: string, acceptedTypes?: string[]): boolean {
 export interface UseFileUploadOptions {
   /** Function to get the current chat (for transformer context) */
   getCurrentChat: () => Promise<Chat | null>;
+  /**
+   * Runs a transformer for a file. The provider's keeps the results for as long as its chat
+   * repository is in use. Default: the transformer runs each time.
+   */
+  transformFiles?: TransformFiles;
   /** Configuration for file uploads. If undefined, file upload is disabled. */
   config?: FileUploadConfig;
   /** Whether file operations should be disabled (e.g., during loading) */
@@ -162,6 +167,7 @@ export function useFileUpload({
   disabled = false,
   resetDependency,
   getCurrentChat,
+  transformFiles = getTransformedContent,
 }: UseFileUploadOptions): UseFileUploadReturn {
   const strings = useStrings();
   const theme = useTheme();
@@ -205,7 +211,7 @@ export function useFileUpload({
   /**
    * Runs a transformer for a file attachment.
    * Updates processing state and attachment with transformed content.
-   * Uses centralized cache to avoid re-transforming the same file.
+   * Whether the same file is transformed again is up to `transformFiles`.
    */
   const runTransformer = useCallback(async (
     attachmentId: string,
@@ -223,7 +229,7 @@ export function useFileUpload({
       const chat = await getCurrentChat();
       const context: FileTransformerContext = { chat };
 
-      const [transformedContent] = await getTransformedContent([file], transformer, context, (progress) => {
+      const [transformedContent] = await transformFiles([file], transformer, context, (progress) => {
         setProcessingState(prev => new Map(prev).set(attachmentId, {
           status: 'processing',
           progress,
@@ -243,7 +249,7 @@ export function useFileUpload({
       logger.debug(`[useFileUpload] Failed file: ${file.name}`);
       setProcessingState(prev => new Map(prev).set(attachmentId, { status: 'error' }));
     }
-  }, [getCurrentChat, transformers]);
+  }, [getCurrentChat, transformFiles, transformers]);
 
   /**
    * Validates and adds files to attachments.

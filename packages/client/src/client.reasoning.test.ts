@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'bun:test';
 import { UseAIClient } from './client';
 import { EventType } from '@meetsmore-oss/use-ai-core';
 import type { AGUIEvent, Message } from './types';
+import { deliverToRun } from '../test/deliver-to-run';
 
 /**
  * Tests for extended thinking (reasoning) support in UseAIClient.
@@ -20,8 +21,7 @@ describe('Extended thinking (reasoning) support', () => {
   });
 
   function emit(client: UseAIClient, events: (AGUIEvent | Record<string, unknown>)[]) {
-    const handle = (client as unknown as { handleEvent(e: AGUIEvent): void }).handleEvent.bind(client);
-    for (const event of events) handle(event as AGUIEvent);
+    for (const event of events) deliverToRun(client, event);
   }
 
   it('attaches reasoning parts to final assistant message (no tool calls)', () => {
@@ -47,7 +47,7 @@ describe('Extended thinking (reasoning) support', () => {
       { type: EventType.RUN_FINISHED, threadId: 't', runId: 'run-1', result: '', timestamp: Date.now() },
     ]);
 
-    const messages = client.messages;
+    const messages = client.runMessages;
     expect(messages).toHaveLength(1);
     expect(messages[0].role).toBe('assistant');
     expect(messages[0].content).toBe('The answer is 42.');
@@ -97,7 +97,7 @@ describe('Extended thinking (reasoning) support', () => {
       { type: EventType.RUN_FINISHED, threadId: 't', runId: 'run-1', result: '', timestamp: Date.now() },
     ]);
 
-    const messages = client.messages;
+    const messages = client.runMessages;
     // Should have: assistant(text+toolCalls+reasoning), tool(result), assistant(text+reasoning)
     expect(messages).toHaveLength(3);
 
@@ -184,7 +184,7 @@ describe('Extended thinking (reasoning) support', () => {
       { type: EventType.RUN_FINISHED, threadId: 't', runId: 'run-1', result: '', timestamp: Date.now() },
     ]);
 
-    const messages = client.messages;
+    const messages = client.runMessages;
     expect(messages).toHaveLength(1);
 
     // Should NOT have reasoningParts property when no reasoning occurred

@@ -6,12 +6,13 @@ import type { ChatEmptyStateSlotProps } from './types';
 export function DefaultEmptyState({
   suggestions,
   connected,
+  chatAcceptsMessages,
   loading,
   onSelectSuggestion,
 }: ChatEmptyStateSlotProps) {
   const theme = useTheme();
   const strings = useStrings();
-  const interactive = connected && !loading;
+  const interactive = connected && chatAcceptsMessages && !loading;
 
   return (
     <div

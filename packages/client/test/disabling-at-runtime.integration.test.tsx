@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, mock, spyOn } from 'bun:test';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import React from 'react';
 import { useAI } from '../src/useAI';
 import { useAIContext, UseAIProvider, __UseAIContext } from '../src/providers/useAIProvider';
@@ -74,26 +74,7 @@ describe('useAI without UseAIProvider', () => {
     }));
 
     expect(result.current.connected).toBe(false);
-    expect(result.current.loading).toBe(false);
-    expect(result.current.response).toBeNull();
-    expect(result.current.error).toBeNull();
     expect(result.current.ref).toBeDefined();
-  });
-
-  it('generate function sets error when provider is missing', async () => {
-    const onError = mock(() => {});
-    const { result } = renderHook(() => useAI({
-      onError,
-    }));
-
-    await act(async () => {
-      await result.current.generate('test prompt');
-    });
-
-    // Should set error since client is null (no provider)
-    expect(result.current.error).toBeDefined();
-    expect(result.current.error?.message).toBe('Not connected to server');
-    expect(onError).toHaveBeenCalled();
   });
 });
 
@@ -106,27 +87,6 @@ describe('useAI with enabled == false option', () => {
     }));
 
     expect(result.current.connected).toBe(false);
-    expect(result.current.loading).toBe(false);
-    expect(result.current.response).toBeNull();
-    expect(result.current.error).toBeNull();
-  });
-
-  it('generate function returns error when enabled is false', async () => {
-    const onError = mock(() => {});
-    const { result } = renderHook(() => useAI({
-      enabled: false,
-      onError,
-    }));
-
-    await act(async () => {
-      await result.current.generate('test prompt');
-    });
-
-    expect(result.current.error).toBeDefined();
-    expect(result.current.error?.message).toBe('AI features are disabled');
-    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'AI features are disabled',
-    }));
   });
 
   it('does not register tools when enabled is false', () => {

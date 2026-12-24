@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { renderHook, waitFor, render, act } from '@testing-library/react';
 import React from 'react';
 import { z } from 'zod';
-import { UseAIProvider, useAIContext } from '../src/providers/useAIProvider';
+import { useAIContext } from '../src/providers/useAIProvider';
 import { useAI } from '../src/useAI';
 import { defineTool } from '../src/defineTool';
 import { UseAIFloatingButton } from '../src/components/UseAIFloatingButton';
@@ -10,6 +10,7 @@ import {
   setupMockWebSocket,
   restoreMockWebSocket,
   simulateToolCall,
+  UseAIProvider,
   findSentMessage,
   getSentMessages,
   useStableTools,
@@ -56,7 +57,7 @@ describe('useAI Integration Tests', () => {
       // Invoke the tool and verify it actually modifies state
       await act(async () => {
         
-        simulateToolCall('call-1', 'addTodo', { text: 'Buy groceries' });
+        await simulateToolCall('call-1', 'addTodo', { text: 'Buy groceries' });
       });
 
       // Wait for tool result to be sent
@@ -104,7 +105,7 @@ describe('useAI Integration Tests', () => {
       );
       await act(async () => {
         
-        simulateToolCall('call-123', 'addTodo', { text: 'Buy groceries' });
+        await simulateToolCall('call-123', 'addTodo', { text: 'Buy groceries' });
       });
 
       // Verify the component state was updated
@@ -161,7 +162,7 @@ describe('useAI Integration Tests', () => {
       // Invoke the tool
       await act(async () => {
         
-        simulateToolCall('call-1', 'addTodo', { text: 'Take out trash' });
+        await simulateToolCall('call-1', 'addTodo', { text: 'Take out trash' });
       });
 
       // Wait for tool result with updated state
@@ -215,7 +216,7 @@ describe('useAI Integration Tests', () => {
       // Invoke the tool to increment counter
       await act(async () => {
         
-        simulateToolCall('call-increment-1', 'incrementCounter', {});
+        await simulateToolCall('call-increment-1', 'incrementCounter', {});
       });
 
       // Verify the component state was updated
@@ -270,7 +271,7 @@ describe('useAI Integration Tests', () => {
       // Test namespaced tool calls - call todo-list component
       await act(async () => {
         
-        simulateToolCall('call-1', 'todo-list_addTodo', { text: 'Task 1' });
+        await simulateToolCall('call-1', 'todo-list_addTodo', { text: 'Task 1' });
       });
 
       // Verify only the todo-list component state was updated
@@ -321,7 +322,7 @@ describe('useAI Integration Tests', () => {
       // Test that namespaced tool can be called
       await act(async () => {
         
-        simulateToolCall('call-1', 'user-panel_addTodo', { text: 'Task' });
+        await simulateToolCall('call-1', 'user-panel_addTodo', { text: 'Task' });
       });
 
       // Verify only the user panel state was updated
@@ -372,7 +373,7 @@ describe('useAI Integration Tests', () => {
       // Test that tool with explicit id (not ref id) is used
       await act(async () => {
         
-        simulateToolCall('call-1', 'explicit-1_addTodo', { text: 'Task' });
+        await simulateToolCall('call-1', 'explicit-1_addTodo', { text: 'Task' });
       });
 
       // Verify only explicit-1 component state was updated
@@ -469,7 +470,7 @@ describe('useAI Integration Tests', () => {
 
       await act(async () => {
         
-        simulateToolCall('call-456', 'addTodo', { text: 'New todo' });
+        await simulateToolCall('call-456', 'addTodo', { text: 'New todo' });
       });
 
       await waitFor(() => {
@@ -510,7 +511,7 @@ describe('useAI Integration Tests', () => {
 
       await act(async () => {
         
-        simulateToolCall('call-789', 'addTodo', { text: 'Buy milk' });
+        await simulateToolCall('call-789', 'addTodo', { text: 'Buy milk' });
       });
 
       await waitFor(() => {
