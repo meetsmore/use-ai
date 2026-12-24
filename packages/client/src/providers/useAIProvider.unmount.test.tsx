@@ -1,4 +1,4 @@
-import React, { StrictMode, Suspense, useState } from 'react';
+import React, { StrictMode, Suspense, useEffect, useState } from 'react';
 import { describe, test, expect } from 'bun:test';
 import { render, act } from '@testing-library/react';
 import type { ToolExecutionContext } from '../defineTool';
@@ -29,6 +29,7 @@ installSocketMock();
 
 const { useAI } = await import('../useAI');
 const { defineTool } = await import('../defineTool');
+const { useAIContext } = await import('./useAIProvider');
 
 const contexts: ToolExecutionContext[] = [];
 const ask = defineTool('Waits for the user forever', (ctx) => {
@@ -47,6 +48,18 @@ function Suspender() {
   const [, setCount] = useState(0);
   suspense.render = () => setCount(count => count + 1);
   if (suspense.wait) throw suspense.wait;
+  return null;
+}
+
+/** Opens a chat once, when it mounts: a mount-only effect, as an application writes it. */
+const loads: string[] = [];
+function LoadOnMount({ chatId }: { chatId: string }) {
+  const { chat } = useAIContext();
+  useEffect(() => {
+    chat.load(chatId).then(() => loads.push('loaded'), (error: Error) => loads.push(`rejected: ${error.message}`));
+    // Mount-only on purpose: the effect keeps the functions of the first render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return null;
 }
 
@@ -178,6 +191,31 @@ describe('UseAIProvider — unmounting ends the scope', () => {
     expect(contents(repository.stored('chat'))).toEqual(['question', 'answer', 'more', 'ok']);
   });
 
+  test('React StrictMode: a chat a child opens in a mount-only effect is opened', async () => {
+    // StrictMode cleans up the effects of the first mount and runs them again, without a
+    // render in between: the child's effect runs twice with the functions of the scope that
+    // the cleanup closed.
+    loads.length = 0;
+    const repository = new RemoteLikeRepository('repo');
+    repository.seed('first', ['q1', 'a1']);
+    repository.seed('second', ['q2', 'a2']);
+    render(
+      <StrictMode>
+        <UseAIProvider serverUrl="http://localhost:8081" renderChat={false} chatRepository={repository} initialChat={{ chatId: 'first' }}>
+          <Probe />
+          <LoadOnMount chatId="second" />
+        </UseAIProvider>
+      </StrictMode>
+    );
+    await connect();
+    await waitFor(() => loads.length === 2, 'both runs of the effect');
+
+    expect(loads).toEqual(['loaded', 'loaded']);
+    expect(ai.chat.status).toBe('ready');
+    expect(ai.chat.currentId).toBe('second');
+    expect(texts()).toEqual(['q2', 'a2']);
+  });
+
   test('a provider that a Suspense boundary hid and shows again has a scope that works', async () => {
     const repository = new RemoteLikeRepository('repo');
     repository.seed('chat', ['question', 'answer']);
@@ -218,6 +256,14 @@ describe('UseAIProvider — unmounting ends the scope', () => {
     await answer('ok');
     await waitFor(() => ai.chat.saveStatus === 'saved', 'the save');
     expect(contents(repository.stored('chat'))).toEqual(['question', 'answer', 'more', 'ok']);
+
+    // The repository is the same one: a function kept from before is answered by the new scope.
+    await act(async () => {
+      await hidden.load('chat');
+      await hidden.clear();
+      await tick();
+    });
+    expect(texts()).toEqual([]);
   });
 });
 

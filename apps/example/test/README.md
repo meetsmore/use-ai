@@ -35,6 +35,19 @@ bun run test:e2e:headed
 bun run test:e2e:debug
 ```
 
+### Without a key: the mock agent
+
+Some tests run against the server's mock agent, which needs no provider key and makes no
+paid calls. CI runs these on every pull request.
+
+```bash
+bun run test:e2e:mock
+```
+
+They are `remote-storage`, `multi-chat` and `empty-reasoning`. To add a test file, put it in the
+`test:e2e:mock` script of `apps/example/package.json`. Ports 3000 and 8081 must be free: this
+configuration starts its own servers.
+
 ## Test Files
 
 ### `edge-cases.e2e.test.ts`

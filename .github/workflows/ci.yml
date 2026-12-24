@@ -31,3 +31,31 @@ jobs:
 
       - name: Run unit tests
         run: bun run test
+
+  e2e-mock:
+    # The E2E tests that run against the server's mock agent: no provider key, no paid calls.
+    # The other E2E tests call a real model and are run locally.
+    name: E2E (mock agent)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build all packages
+        run: bun run build
+
+      - name: Install Chromium
+        working-directory: apps/example
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run E2E tests with the mock agent
+        run: bun run test:e2e:mock

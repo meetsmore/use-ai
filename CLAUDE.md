@@ -33,6 +33,7 @@ bun run build                  # All packages
 bun run test                   # Unit tests
 bun run test:e2e               # E2E tests (requires ANTHROPIC_API_KEY)
 bun run test:e2e:ui            # Interactive E2E UI
+bun run test:e2e:mock          # E2E tests against the mock agent (no key, no paid calls; CI runs these)
 
 # Single test file
 bun run test packages/server/src/agents/AISDKAgent.test.ts
@@ -204,7 +205,7 @@ Following [Simon Willison's "Lethal Trifecta"](https://simonwillison.net/2025/Ju
 ## Testing Strategy
 
 - **Unit tests**: Alongside source files, run with `bun run test`
-- **E2E tests**: Located in `apps/example/test/`, use Playwright with real Claude API calls. CI does not run them
+- **E2E tests**: Located in `apps/example/test/`, use Playwright. Most make real Claude API calls, and CI does not run those. The ones that run against the server's mock agent need no key (`bun run test:e2e:mock`), and CI runs them
 
 E2E tests are preferred for AI features to catch edge cases with real API interactions.
 

@@ -25,11 +25,14 @@ async function storedChats(page: Page, account: 'alice' | 'bob'): Promise<Stored
 
 const contents = (chat: StoredChat) => chat.messages.map(message => message.content);
 
-/** Puts a finished chat into the simulated API, as if it had been saved in an earlier session. */
-async function seedChat(page: Page, account: 'alice' | 'bob', id: string, question: string, answer: string): Promise<void> {
-  await page.evaluate(({ key, id, question, answer }) => {
+/**
+ * Puts a finished chat into the simulated API, as if it had been saved in an earlier session,
+ * `ageMs` ago: the chat with the smallest age is the latest one.
+ */
+async function seedChat(page: Page, account: 'alice' | 'bob', id: string, question: string, answer: string, ageMs = 60_000): Promise<void> {
+  await page.evaluate(({ key, id, question, answer, ageMs }) => {
     const chats = JSON.parse(localStorage.getItem(key) ?? '{}');
-    const at = new Date(Date.now() - 60_000).toISOString();
+    const at = new Date(Date.now() - ageMs).toISOString();
     chats[id] = {
       id,
       title: question,
@@ -41,7 +44,7 @@ async function seedChat(page: Page, account: 'alice' | 'bob', id: string, questi
       ],
     };
     localStorage.setItem(key, JSON.stringify(chats));
-  }, { key: `demo-remote:${account}`, id, question, answer });
+  }, { key: `demo-remote:${account}`, id, question, answer, ageMs });
 }
 
 /** Loads the app with empty storage and the given settings of the simulated API. */
@@ -60,11 +63,8 @@ async function openPage(page: Page): Promise<void> {
   await expect(page.getByTestId('remote-connected')).toHaveText('true', { timeout: 10000 });
 }
 
-async function openReadyPage(page: Page): Promise<void> {
-  await openPage(page);
-  await expect(page.getByTestId('remote-chat-status')).toHaveText('ready', { timeout: 10000 });
-
-  // With other agents configured the mock has to be picked; alone it is the default.
+/** With other agents configured the mock has to be picked; alone it is the default. */
+async function pickMockAgent(page: Page): Promise<void> {
   const agentSelector = page.getByTestId('remote-chat').getByTestId('agent-selector');
   if (await agentSelector.isVisible()) {
     await agentSelector.click();
@@ -72,10 +72,19 @@ async function openReadyPage(page: Page): Promise<void> {
   }
 }
 
+async function openReadyPage(page: Page): Promise<void> {
+  await openPage(page);
+  await expect(page.getByTestId('remote-chat-status')).toHaveText('ready', { timeout: 10000 });
+  await pickMockAgent(page);
+}
+
 /** The text of the user's messages, without the time shown next to each. */
 const userMessages = (page: Page) =>
   page.getByTestId('remote-chat').getByTestId('chat-message-user').getByTestId('chat-message-content');
 const answers = (page: Page) => page.getByTestId('remote-chat').getByTestId('chat-message-assistant');
+const chatInput = (page: Page) => page.getByTestId('remote-chat').getByTestId('chat-input');
+const sendButton = (page: Page) => page.getByTestId('remote-chat').getByTestId('chat-send-button');
+const stopButton = (page: Page) => page.getByTestId('remote-chat').getByTestId('chat-stop-button');
 
 /** Waits until the chat shows `count` finished answers and the run has ended. */
 async function expectAnswers(page: Page, count: number): Promise<void> {
@@ -244,5 +253,100 @@ test.describe('Remote chat storage', () => {
     // The question was Alice's and stays in her chat.
     const [aliceChat] = await storedChats(page, 'alice');
     expect(contents(aliceChat)).toEqual(['a question from alice', 'an answer for alice', 'count from 1 to 300']);
+  });
+
+  test('the stop button ends the run at once with a notice, and the next message is answered', async ({ page }) => {
+    await startFresh(page, { delayMs: 100, initialChat: 'new' });
+    await openReadyPage(page);
+
+    // A long answer, so the run is still streaming when it is stopped.
+    await chatInput(page).fill('count from 1 to 300');
+    await chatInput(page).press('Enter');
+    await expect(stopButton(page)).toBeVisible({ timeout: 10000 });
+    await stopButton(page).click();
+
+    // The run is over on the page without waiting for the server.
+    await expect(sendButton(page)).toBeVisible({ timeout: 1000 });
+    await expect(stopButton(page)).toHaveCount(0);
+    const notice = page.getByTestId('remote-chat').getByTestId('chat-message-info');
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText('Generation stopped');
+    await expect(userMessages(page)).toHaveText(['count from 1 to 300']);
+
+    // The stopped run does not hold the next one back, and its answer is not the old run's.
+    await chatInput(page).fill('reply with the single word grape');
+    await chatInput(page).press('Enter');
+    await expect(answers(page).last()).toContainText('grape', { timeout: 30000 });
+    await expect(sendButton(page)).toBeVisible({ timeout: 10000 });
+    await expect(notice).toHaveCount(1);
+    await expect(page.getByTestId('remote-save-status')).toHaveText('saved', { timeout: 15000 });
+
+    // What the stopped run had answered, the notice and the next turn are stored, in order.
+    const [chat] = await storedChats(page, 'alice');
+    const stored = chat.messages as Array<StoredMessage & { displayMode?: string }>;
+    expect(stored[0].content).toBe('count from 1 to 300');
+    const noticeAt = stored.findIndex(message => message.displayMode === 'info');
+    const nextAt = stored.findIndex(message => message.content === 'reply with the single word grape');
+    expect(noticeAt).toBeGreaterThan(0);
+    expect(nextAt).toBe(noticeAt + 1);
+    expect(stored.at(-1)!.role).toBe('assistant');
+    expect(String(stored.at(-1)!.content)).toContain('grape');
+  });
+
+  test('a start that fails is reported with a retry button, and the retry opens the chat', async ({ page }) => {
+    await startFresh(page, { delayMs: 100, failLoads: true }, () =>
+      seedChat(page, 'alice', 'alice-earlier', 'an earlier question', 'an earlier answer'));
+    await openPage(page);
+
+    await expect(page.getByTestId('remote-chat-status')).toHaveText('error', { timeout: 10000 });
+    await expect(page.getByTestId('chat-load-error')).toBeVisible();
+    await expect(userMessages(page)).toHaveCount(0);
+    // No chat is open: a message has nowhere to go.
+    await expect(chatInput(page)).toBeDisabled();
+
+    await page.getByTestId('remote-fail-loads').uncheck();
+    await page.getByTestId('chat-load-error-retry').click();
+
+    await expect(page.getByTestId('remote-chat-status')).toHaveText('ready', { timeout: 10000 });
+    await expect(page.getByTestId('chat-load-error')).toHaveCount(0);
+    await expect(page.getByTestId('remote-current-id')).toHaveText('alice-earlier');
+    await expect(userMessages(page)).toHaveText(['an earlier question']);
+    await expect(chatInput(page)).toBeEnabled();
+
+    await pickMockAgent(page);
+    await ask(page, 'reply with the single word lemon', 2);
+    await expect(page.getByTestId('remote-save-status')).toHaveText('saved', { timeout: 15000 });
+    const [chat] = await storedChats(page, 'alice');
+    expect(contents(chat).slice(0, 3)).toEqual(['an earlier question', 'an earlier answer', 'reply with the single word lemon']);
+  });
+
+  test('the input is disabled while another chat is being opened, and a message then goes to that chat', async ({ page }) => {
+    // Slow enough to look at the page while the chat is read.
+    await startFresh(page, { delayMs: 1500 }, async () => {
+      await seedChat(page, 'alice', 'alice-older', 'the older question', 'the older answer', 120_000);
+      await seedChat(page, 'alice', 'alice-newer', 'the newer question', 'the newer answer', 60_000);
+    });
+    await openReadyPage(page);
+    await expect(page.getByTestId('remote-current-id')).toHaveText('alice-newer');
+    await expect(chatInput(page)).toBeEnabled();
+
+    await page.getByTestId('remote-chat').getByTestId('chat-history-dropdown-button').click();
+    await page.getByTestId('chat-history-item').filter({ hasText: 'the older question' }).click({ timeout: 10000 });
+
+    // The chat on screen is not the one the user asked for anymore: it takes no message.
+    await expect(chatInput(page)).toBeDisabled();
+    await expect(page.getByTestId('remote-current-id')).toHaveText('alice-newer');
+
+    await expect(page.getByTestId('remote-current-id')).toHaveText('alice-older', { timeout: 10000 });
+    await expect(userMessages(page)).toHaveText(['the older question']);
+    await expect(chatInput(page)).toBeEnabled();
+
+    await ask(page, 'reply with the single word fig', 2);
+    await expect(page.getByTestId('remote-save-status')).toHaveText('saved', { timeout: 15000 });
+    const chats = await storedChats(page, 'alice');
+    const older = chats.find(chat => chat.id === 'alice-older')!;
+    const newer = chats.find(chat => chat.id === 'alice-newer')!;
+    expect(contents(older).slice(0, 3)).toEqual(['the older question', 'the older answer', 'reply with the single word fig']);
+    expect(contents(newer)).toEqual(['the newer question', 'the newer answer']);
   });
 });

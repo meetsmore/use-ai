@@ -51,7 +51,7 @@ The numbers are referred to from code and tests.
 
 ### Repository
 
-- **R1. Replacing the repository starts again.** Nothing of the old repository is shown or goes on: its run is stopped (U6), what it had not saved is dropped, and the chat UI is mounted again. A function of `chat` handed out before rejects with "The chat was closed" (a message: as not added), also when it was called before and is answered afterwards. A function that returns nothing does nothing.
+- **R1. Replacing the repository starts again.** Nothing of the old repository is shown or goes on: its run is stopped (U6), what it had not saved is dropped, and the chat UI is mounted again. A function of `chat` handed out before rejects with "The chat was closed" (a message: as not added), also when it was called before and is answered afterwards. A function that returns nothing does nothing. Not so when the repository is the same one and only React started the provider's effects again (StrictMode after the first mount, a Suspense boundary that shows the provider again): a function handed out before is then answered by the scope made in place of the closed one, so a chat that a child opens in a mount-only effect is opened.
 - **R2. The writes to one chat run one at a time, in order.**
 
 ### Chat
@@ -89,6 +89,7 @@ Choices. Another choice would also fit the rules.
 
 - **A message goes to the chat displayed when it goes out**, not the one displayed when it was sent. It waits for a run in flight (U1) and for nothing else.
 - **A message does not wait for a chat.** Sent while no chat is open, or while `chat.load()` is opening one, it is rejected as not added and the user sends it again. The built-in chat disables its input meanwhile (`chatAcceptsMessages`). `sendMessage({ newChat: true })` has its own chat and is not affected.
+- **`sendMessage({ newChat: true })` opens its chat when the message can go out.** During a run it waits for the run first: the chat on screen and the run's approvals stay until then.
 - **`chat.create()` and `chat.load()` do not wait for the first chat.** The start stops when it finds a chat open.
 - **A run whose chat is deleted loses what it was answering.** If the delete fails, the chat has the message and an error under it, not the partial answer.
 - **A stop before the run went out rejects its send** with an error named `AbortError`. Not yet in the chat, the message goes back to the input.

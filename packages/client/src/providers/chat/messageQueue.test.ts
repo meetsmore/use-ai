@@ -7,7 +7,7 @@ function createOptions(sendFn: (message: string) => Promise<void>) {
     createNewChat: mock(async () => 'chat-id'),
     setOpen: mock(),
     connected: () => true,
-    busy: () => false,
+    idle: async () => {},
     closed: () => false,
   };
 }

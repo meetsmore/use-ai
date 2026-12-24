@@ -28,6 +28,7 @@
     "test:e2e:ui": "cd apps/example && bun run test:e2e:ui",
     "test:e2e:headed": "cd apps/example && bun run test:e2e:headed",
     "test:e2e:debug": "cd apps/example && bun run test:e2e:debug",
+    "test:e2e:mock": "cd apps/example && bun run test:e2e:mock",
     "test:e2e:react-16": "cd apps/example && bun run test:e2e:react-16",
     "clean": "turbo run clean && rm -rf .cache/turbo",
     "skill": "rm -rf skills/use-ai && typedoc && bun run skill:md",

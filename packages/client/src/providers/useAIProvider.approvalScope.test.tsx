@@ -7,6 +7,7 @@ import {
   sent,
   socket,
   ui,
+  ai,
   Probe,
   tick,
   emit,
@@ -107,6 +108,36 @@ describe('UseAIProvider — approvals outside the run\'s chat', () => {
       await tick();
     });
     expect(ui.loading).toBe(false);
+  });
+
+  test('sendMessage({ newChat: true }) during a run waits for the run before it opens the new chat, so the approval stays', async () => {
+    const run = await startRun();
+    await requestDeleteApproval();
+    expect(ui.tools.pending.tools).toHaveLength(1);
+
+    // The page sends, not the user: nobody switched away from the run's chat.
+    let sending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      sending = ai.chat.sendMessage('next', { newChat: true, openChat: false });
+      await tick(150);
+    });
+
+    expect(ai.chat.currentId).toBe(run.threadId);
+    expect(ui.tools.pending.tools).toHaveLength(1);
+    expect(approvalResponses()).toEqual([]);
+    expect(sent.filter(message => message.type === 'run_agent')).toHaveLength(1);
+
+    // Once the run has ended, the new chat is opened and the message goes to it.
+    await act(async () => {
+      emit({ type: 'RUN_FINISHED', ...run });
+      await sending;
+      await tick();
+    });
+    const runAgents = sent.filter(message => message.type === 'run_agent');
+    expect(runAgents).toHaveLength(2);
+    expect(runAgents[1].data.threadId).not.toBe(run.threadId);
+    expect(ai.chat.currentId).toBe(runAgents[1].data.threadId as string);
+    expect(runAgents[1].data.messages as unknown[]).toHaveLength(1);
   });
 
   test('rejects an approval that arrives after the user switched away', async () => {

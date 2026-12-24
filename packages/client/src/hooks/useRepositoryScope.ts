@@ -46,6 +46,10 @@ let scopeCount = 0;
  * boundary hides it). A closed scope is never used again. A render reads the scope of its
  * own repository, so it shows nothing of the one before. Nothing of a scope is cleared here.
  *
+ * One case makes the scope in the effect: React ran the cleanup and then the effect again
+ * for the same scope (StrictMode, a Suspense boundary that shows the component again). The
+ * functions the closed scope handed out are then answered by the new one.
+ *
  * `host` is read once: pass the same object on every render.
  */
 export function useRepositoryScope(repository: ChatRepository, host: RepositoryScopeHost): UseRepositoryScopeReturn {
@@ -71,8 +75,13 @@ export function useRepositoryScope(repository: ChatRepository, host: RepositoryS
     if (scope.closed) {
       // The effect runs again for a scope its cleanup closed: React StrictMode does that
       // after the first mount, and a Suspense boundary that shows the component again.
-      // The next render makes another scope, before the browser paints.
-      renderAgain();
+      // Another scope is made here, not in the next render: the effects of the children
+      // run again before that render, with the functions of the closed scope. Those are
+      // answered by the new one from now on (`RepositoryScope.replacedBy`). The next render
+      // has it, before the browser paints, and this effect starts it.
+      const next = make();
+      scope.replacedBy(next.scope);
+      setMade(next);
       return;
     }
     scopeRef.current = scope;

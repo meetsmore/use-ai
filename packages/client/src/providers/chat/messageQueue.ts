@@ -41,8 +41,8 @@ export interface MessageQueueHost {
   setOpen: (open: boolean) => void;
   /** Whether the client is connected */
   connected: () => boolean;
-  /** Whether the next message has to wait: a run is in flight. */
-  busy: () => boolean;
+  /** Resolves when no run is in flight: at once when there is none. */
+  idle: () => Promise<void>;
   /**
    * Whether the chats this queue sends to are closed (their repository was replaced). A
    * message that is queued then goes to no chat.
@@ -75,6 +75,10 @@ export class MessageQueue {
 
   private async sendQueuedMessage(message: string, options?: SendMessageOptions): Promise<void> {
     const { newChat = false, attachments = [], openChat = true, metadata, agent, forwardedProps, hiddenText } = options ?? {};
+    // A new chat is opened when its message can go out, not before: opening it displays it,
+    // and a run in flight would lose its place on screen, and its approvals, to a chat that
+    // stays empty until that run ends. The user did not switch; the page sent a message.
+    if (newChat) await this.host.idle();
     // The message was written for the chats that were open when it was queued. It does not
     // go to a chat of the next repository: no chat is created for it here, and sendFn
     // checks from then on.
@@ -111,21 +115,6 @@ export class MessageQueue {
     if (openChat) this.host.setOpen(true);
   }
 
-  private waitUntilIdle(): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const checkReady = () => {
-        setTimeout(() => {
-          if (!this.host.busy()) {
-            resolve();
-          } else {
-            checkReady();
-          }
-        }, 100);
-      };
-      checkReady();
-    });
-  }
-
   // Each queued message settles its own caller's promise, so one failing send
   // neither blocks nor discards the messages queued behind it.
   private async process(): Promise<void> {
@@ -142,7 +131,8 @@ export class MessageQueue {
           continue;
         }
         entry.resolve();
-        await this.waitUntilIdle();
+        // The run of this message ends before the next one is looked at.
+        await this.host.idle();
       }
     } finally {
       this.processing = false;

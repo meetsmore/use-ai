@@ -162,6 +162,8 @@ export class RepositoryScope {
    */
   readonly functions: RepositoryScopeFunctions;
   private approvalCheckQueued = false;
+  /** The scope of the same repository that took this closed one's place, if any ({@link replacedBy}). */
+  private successor: RepositoryScope | null = null;
 
   constructor(
     readonly repository: ChatRepository,
@@ -176,7 +178,7 @@ export class RepositoryScope {
       createNewChat: options => this.createNewChat(options),
       setOpen: open => host.setOpen(open),
       connected: () => host.client()?.isConnected() ?? false,
-      busy: () => this.run !== null,
+      idle: () => this.idle(),
       closed: () => this.closed,
     });
     this.snapshot = this.read();
@@ -189,7 +191,9 @@ export class RepositoryScope {
    * added here needs no check of its own:
    * - called in a closed scope, it rejects with "The chat was closed";
    * - answered after the scope was closed meanwhile, it rejects the same way: nothing of
-   *   this repository is handed over anymore.
+   *   this repository is handed over anymore;
+   * - in both cases, when another scope of the same repository took this one's place
+   *   ({@link replacedBy}), that scope is asked instead.
    * Two kinds differ. A message is rejected as not added, and only when it is sent: what a
    * send that began says afterwards is its own ({@link send}), because by then the message
    * may be in a chat. A function that returns nothing does nothing.
@@ -215,20 +219,39 @@ export class RepositoryScope {
     };
     const closed = () => new Error('The chat was closed');
     const gate = (name: keyof RepositoryScopeFunctions, call: (...args: unknown[]) => unknown) => {
+      /** The same function of the scope that took this one's place ({@link replacedBy}). */
+      const next = () => this.successor?.functions[name] as ((...args: unknown[]) => unknown) | undefined;
       if (SILENT_FUNCTIONS.has(name)) {
         return (...args: unknown[]): void => {
-          if (this.closed) return;
+          if (this.closed) {
+            next()?.(...args);
+            return;
+          }
           this.start();
           call(...args);
         };
       }
       const message = MESSAGE_FUNCTIONS.has(name);
       return async (...args: unknown[]): Promise<unknown> => {
-        if (this.closed) throw message ? markMessageNotAdded(closed()) : closed();
+        if (this.closed) {
+          const forward = next();
+          if (forward) return forward(...args);
+          throw message ? markMessageNotAdded(closed()) : closed();
+        }
         this.start();
-        const result = await call(...args);
-        if (!message && this.closed) throw closed();
-        return result;
+        if (message) return call(...args);
+        let result: unknown;
+        try {
+          result = await call(...args);
+        } catch (error) {
+          // Closed meanwhile: what the call says is about chats nobody has anymore.
+          if (!this.closed) throw error;
+        }
+        if (!this.closed) return result;
+        // Asked of this scope and not answered by it: asked again of the one in its place.
+        const forward = next();
+        if (forward) return forward(...args);
+        throw closed();
       };
     };
     const names = Object.keys(own) as Array<keyof RepositoryScopeFunctions>;
@@ -254,6 +277,18 @@ export class RepositoryScope {
     if (this.closed) return;
     this.listeners.clear();
     this.store.close();
+  }
+
+  /**
+   * Another scope of the same repository takes the place of this closed one: React cleaned
+   * up the provider's effects and ran them again without a new render in between (StrictMode
+   * after the first mount, a Suspense boundary that shows the provider again). The repository
+   * is still the one in use, so the functions this scope handed out are answered by `next`
+   * from here on. Without this, a child's mount-only effect would call a closed scope under
+   * StrictMode, and nothing would run it again.
+   */
+  replacedBy(next: RepositoryScope): void {
+    this.successor = next;
   }
 
   /** Whether the scope was closed: its repository was replaced, or the provider unmounted. */
@@ -515,6 +550,13 @@ export class RepositoryScope {
 
   // ── Sending ───────────────────────────────────────────────────────────────
 
+  /** Resolves when no run is in flight (U1): at once when there is none. */
+  private async idle(): Promise<void> {
+    for (let running = this.runEnd?.promise; running; running = this.runEnd?.promise) {
+      await running;
+    }
+  }
+
   /**
    * Programmatically sends a message (`chat.sendMessage()`). Messages are queued and go out
    * one at a time; each waits for the run before it.
@@ -540,9 +582,7 @@ export class RepositoryScope {
   ): Promise<void> => {
     const fileUploadConfig = this.host.fileUploadConfig();
     const forwardedPropsProvider = this.host.forwardedPropsProvider();
-    for (let running = this.runEnd?.promise; running; running = this.runEnd?.promise) {
-      await running;
-    }
+    await this.idle();
     // The message was written for a chat of the repository in use when it was sent.
     if (this.closed) {
       throw markMessageNotAdded(new Error('The chat was closed'));
