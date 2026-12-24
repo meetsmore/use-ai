@@ -89,13 +89,11 @@ await chat.clear();`}
 {`import type { ChatRepository } from '@meetsmore-oss/use-ai-client';
 
 const myRepository: ChatRepository = {
-  async createChat(options) { /* ... */ },
   async loadChat(id) { /* ... */ },
   async saveChat(chat) { /* ... */ },
   async deleteChat(id) { /* ... */ },
   async listChats(options) { /* ... */ },
   async deleteAll() { /* ... */ },
-  async updateMetadata(id, metadata, overwrite) { /* ... */ },
 };
 
 <UseAIProvider chatRepository={myRepository} serverUrl="...">
