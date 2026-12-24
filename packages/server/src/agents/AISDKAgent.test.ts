@@ -1202,7 +1202,7 @@ describe('AISDKAgent', () => {
         systemPrompt: 'Use tools to modify the UI.',
         state: testState,
       });
-      // Also set session.state so buildStateMessage picks it up
+      // Also set session.state, which is where the agent reads the state from
       input.session.state = testState;
       const result = await agent.run(input, eventEmitter);
 
@@ -1262,8 +1262,8 @@ describe('AISDKAgent', () => {
     // `systemPrompt` config) is now covered by the "loadConfig" describe below,
     // since the run config — including systemPrompt — is supplied by loadConfig.
 
-    test('state message is rebuilt from session.state between steps', async () => {
-      // Track all system messages sent in each step call
+    test('a step sends the session.state changed by the tool call before it', async () => {
+      // Track all system and user messages sent in each step call
       const capturedPerStep: Array<Array<{ role: string; content: string }>> = [];
       const toolCallId = 'tool-call-state-test';
       let callCount = 0;
@@ -1271,11 +1271,12 @@ describe('AISDKAgent', () => {
       const mockModel = new MockLanguageModelV3({
         doStream: async ({ prompt }) => {
           callCount++;
-          // Capture system messages for this step
-          const systemMessages = prompt
-            .filter((msg) => msg.role === 'system')
-            .map((msg) => ({ role: msg.role, content: msg.content as string }));
-          capturedPerStep.push(systemMessages);
+          // Capture system and user messages for this step
+          capturedPerStep.push(prompt.flatMap((msg): Array<{ role: string; content: string }> => {
+            if (msg.role === 'system') return [{ role: msg.role, content: msg.content }];
+            if (msg.role !== 'user') return [];
+            return [{ role: msg.role, content: msg.content.map(part => (part.type === 'text' ? part.text : '')).join('') }];
+          }));
 
           // First call: return a tool call
           if (callCount === 1) {
@@ -1399,16 +1400,14 @@ describe('AISDKAgent', () => {
       expect(step1StateMsg).toBeDefined();
       expect(step1StateMsg!.content).toContain('/mcp-tools');
 
-      // Step 2: state message should contain updated state (rebuilt from session.state)
-      const step2StateMsg = capturedPerStep[1].find(m => m.content.includes('currentPage'));
-      expect(step2StateMsg).toBeDefined();
-      expect(step2StateMsg!.content).toContain('/todo');
-      expect(step2StateMsg!.content).toContain('Buy groceries');
+      // Step 2: the last message should contain the updated state (read from session.state)
+      const step2StateMsg = capturedPerStep[1].at(-1)!;
+      expect(step2StateMsg.role).toBe('user');
+      expect(step2StateMsg.content).toContain('/todo');
+      expect(step2StateMsg.content).toContain('Buy groceries');
 
-      // Static system messages should be identical across both steps
-      const step1StaticMsgs = capturedPerStep[0].filter(m => !m.content.includes('currentPage'));
-      const step2StaticMsgs = capturedPerStep[1].filter(m => !m.content.includes('currentPage'));
-      expect(step1StaticMsgs).toEqual(step2StaticMsgs);
+      // Everything before it, including the initial state, should be identical across both steps
+      expect(capturedPerStep[1].slice(0, -1)).toEqual(capturedPerStep[0]);
     });
   });
 

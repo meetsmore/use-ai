@@ -40,6 +40,7 @@ import type {
 } from '../types';
 import { logger } from '../logger';
 import { applyCacheBreakpoints, type CacheBreakpointFn } from './anthropicCache';
+import { buildStepMessages, createSentStates, startOver, type SentStates } from './applicationState';
 import { getToolAnnotations } from '../utils';
 import { toolNeedsApproval, createApprovalWrapper, type ToolExecutor } from './toolApproval';
 
@@ -84,6 +85,12 @@ function classifyApiError(error: unknown): { errorCode: ErrorCode; errorMessage:
   return { errorCode, errorMessage };
 }
 
+/** True when the provider refused the request itself: sending the same request again fails again. */
+function isRequestRefused(error: unknown): boolean {
+  const statusCode = (error as APIError | undefined)?.statusCode;
+  return statusCode === 400 || statusCode === 413;
+}
+
 /**
  * Sentinel error thrown when a run is aborted by the user.
  * Caught by handleRunError to return a clean abort result.
@@ -126,6 +133,8 @@ interface RunContext {
   readonly originalInput: AgentInput['originalInput'];
   readonly mcpHeaders: AgentInput['mcpHeaders'];
   readonly staticSystemMessages: SystemModelMessage[] | undefined;
+  /** The application states sent in this thread, so that each request repeats them where they were */
+  readonly sentStates: SentStates;
   /** Effective config for this run (from hooks.loadConfig, defaults applied) */
   readonly resolved: ResolvedRunConfig;
   /** Abort signal of this run (runs can overlap on one session) */
@@ -350,6 +359,9 @@ export interface AISDKAgentConfig {
    * true to add a cache breakpoint after that message. System prompt is
    * included as role: 'system' at index 0 when present.
    *
+   * The application state is a role: 'system' message after the system prompt. A
+   * state that changed later is a role: 'user' message, and it can be the last one.
+   *
    * @see https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
    *
    * @example
@@ -488,6 +500,8 @@ export class AISDKAgent implements Agent {
   private annotation?: string;
   private toolFilter?: (tool: ToolDefinition) => boolean;
   private cacheBreakpoint?: CacheBreakpointFn;
+  /** The application states sent on each connection, for the thread of its last run */
+  private sentStates = new WeakMap<ClientSession, SentStates>();
   private loadConfig: () => AISDKRunConfig | Promise<AISDKRunConfig>;
 
   constructor(config: AISDKAgentConfig) {
@@ -571,6 +585,7 @@ export class AISDKAgent implements Agent {
       originalInput,
       mcpHeaders,
       staticSystemMessages,
+      sentStates: this.getSentStates(session, originalInput.threadId),
       abortSignal: input.abortSignal,
       resolved: {
         model: runConfig.model,
@@ -591,6 +606,19 @@ export class AISDKAgent implements Agent {
       truncationFallbackPending: false,
       pendingTextMessageId: null,
     };
+  }
+
+  /**
+   * The states already sent in this thread, or new ones for a new connection or another thread.
+   * Takes the run's own threadId: an overlapping run can change `session.threadId`.
+   */
+  private getSentStates(session: ClientSession, threadId: string): SentStates {
+    let sentStates = this.sentStates.get(session);
+    if (!sentStates || sentStates.threadId !== threadId) {
+      sentStates = createSentStates(threadId, session.state);
+      this.sentStates.set(session, sentStates);
+    }
+    return sentStates;
   }
 
   /**
@@ -736,6 +764,8 @@ export class AISDKAgent implements Agent {
     events: EventEmitter,
     span: ReturnType<typeof startRunSpan>,
   ): Promise<void> {
+    /** The application states that the current step leaves out, because the provider refused a request with them */
+    let leftOutStates: SentStates | undefined;
     for (let stepIteration = 0; stepIteration <= ctx.resolved.maxSteps; stepIteration++) {
       const isGracefulSummaryStep = stepIteration === ctx.resolved.maxSteps;
       if (isGracefulSummaryStep && !ctx.lastStepHadToolCalls) break;
@@ -758,15 +788,13 @@ export class AISDKAgent implements Agent {
         stepFinishReason: undefined,
       };
 
-      // Build dynamic state message from current session state (refreshed each step)
-      const stateMessage = this.buildStateMessage(ctx.session.state);
-
-      // Assemble messages: static system messages + dynamic state + conversation
-      const messagesForStep: ModelMessage[] = [
-        ...(ctx.staticSystemMessages || []),
-        ...(stateMessage ? [stateMessage] : []),
-        ...ctx.currentMessages,
-      ];
+      // Assemble messages: static system messages + conversation, with the current session state (refreshed each step)
+      const messagesForStep = buildStepMessages(
+        ctx.sentStates,
+        ctx.staticSystemMessages ?? [],
+        ctx.currentMessages,
+        ctx.session.state,
+      );
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const stepConfig = {
@@ -822,9 +850,30 @@ export class AISDKAgent implements Agent {
       const stream = span.wrap(createStream);
 
       // Process the stream for this step
-      for await (const chunk of stream.fullStream) {
-        this.processStreamChunk(chunk, ctx, stepCtx, events);
+      try {
+        for await (const chunk of stream.fullStream) {
+          this.processStreamChunk(chunk, ctx, stepCtx, events);
+        }
+      } catch (error) {
+        if (leftOutStates) {
+          // They were not the reason. Put them back, so that the next run does not change what was sent.
+          Object.assign(ctx.sentStates, leftOutStates);
+          throw error;
+        }
+        if (!isRequestRefused(error) || ctx.sentStates.updates.length === 0) throw error;
+        // The earlier application states can be the reason: they may not fit the context window. Do the step
+        // again without them.
+        logger.warn('Request refused, sending it again without the earlier application states', {
+          stepIteration,
+          error: classifyApiError(error).errorMessage,
+        });
+        leftOutStates = { ...ctx.sentStates };
+        startOver(ctx.sentStates, ctx.session.state);
+        ctx.truncationFallbackPending = isTruncationFallbackStep;
+        stepIteration--;
+        continue;
       }
+      leftOutStates = undefined;
 
       // Check if stream was aborted BEFORE emitting STEP_FINISHED.
       // When abort lands mid-tool-call, the fullStream loop exits cleanly via
@@ -1544,21 +1593,6 @@ export class AISDKAgent implements Agent {
     }
 
     return messages.length > 0 ? messages : undefined;
-  }
-
-  /**
-   * Builds a dynamic state system message from the current session state.
-   * This is rebuilt each step to reflect state changes from tool executions (e.g., navigation).
-   *
-   * @param state - Current application state from session
-   * @returns A SystemModelMessage with the state, or undefined if no state
-   */
-  private buildStateMessage(state: unknown): SystemModelMessage | undefined {
-    if (!state) return undefined;
-    return {
-      role: 'system',
-      content: `Current application state:\n\n${JSON.stringify(state, null, 2)}`,
-    };
   }
 
   /**
