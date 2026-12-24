@@ -1,0 +1,21 @@
+packages/server/src/agents/AISDKAgent.applicationState.test.ts
+  s_4507b6a00f4968::t_3366b9e110cd45 379-384,389,397
+packages/server/src/agents/AISDKAgent.ts
+  s_4507b6a00f4968::t_7b9855fee61962 767-768,858-862,864-870,876
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e954717774e699c36fd99c8cd6af4189035f0e7",
+  "prompts": {},
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
