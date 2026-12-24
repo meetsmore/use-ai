@@ -1,0 +1,29 @@
+CLAUDE.md
+  s_4507b6a00f4968::t_dd2eb97ebd179d 118
+README.md
+  s_4507b6a00f4968::t_e0a132bfff964f 399,1408,1418,1422,1425-1428
+packages/server/src/agents/AISDKAgent.applicationState.test.ts
+  s_4507b6a00f4968::t_dec1c00da3be50 2,16-17,33-35,99-100,344-346,349,352-411
+packages/server/src/agents/AISDKAgent.test.ts
+  s_4507b6a00f4968::t_c5e73bc5fbf85b 1409
+packages/server/src/agents/AISDKAgent.ts
+  s_4507b6a00f4968::t_f66b60cd36a23e 43,88-93,363,617,851-863
+packages/server/src/agents/applicationState.ts
+  s_4507b6a00f4968::t_60e43ba46279f5 6,8-9,14-19,31,44-49,56,90-94,112-114,122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53d879062d6845ca1668127784c31bb7f61d8f6a",
+  "prompts": {},
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
