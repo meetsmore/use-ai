@@ -1420,7 +1420,7 @@ new AISDKAgent({
 The cache is still lost when:
 
 - The tools change. They come before everything else in the request.
-- The system prompt from `loadConfig` changes.
+- The system prompt changes: `loadConfig` returns another one, or a run starts with a state when the run before had none (or the reverse), because the server adds an instruction to the system prompt only when there is a state.
 - The client reconnects, or the user opens another chat and comes back, after the state had changed. The server keeps the earlier states only for the current chat of a connection, so it starts over with the current state in the system message.
 - The states that no longer apply become larger than the rest of the messages. The server starts over then too, so that they do not fill the context window.
 
