@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { simulateReadableStream, type ModelMessage } from 'ai';
+import { APICallError, simulateReadableStream, type ModelMessage } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
 import { AISDKAgent, type AISDKAgentConfig, type AISDKRunConfig } from './AISDKAgent';
 import type { AgentInput, AgentResult, ClientSession } from './types';
@@ -13,8 +13,8 @@ import { EventType, type ToolDefinition } from '../types';
 /** One request, as the provider compares it: content parts in order, however they are grouped into messages. */
 type Request = Array<{ role: string; type: string; text?: string; toolCallId?: string }>;
 
-/** A model reply: a text answer, the IDs of the tools it calls, or an answer cut by the output token limit. */
-type Reply = string | string[] | { truncated: string };
+/** A model reply: a text answer, the IDs of the tools it calls, an answer cut by the output token limit, or an HTTP error. */
+type Reply = string | string[] | { truncated: string } | { status: number };
 
 const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
 
@@ -30,6 +30,9 @@ function createScriptedModel(replies: Reply[]) {
           : message.content.map(part => ({ ...JSON.parse(JSON.stringify(part)), role: message.role }))
       )));
       const reply = replies[requests.length - 1];
+      if (typeof reply === 'object' && 'status' in reply) {
+        throw new APICallError({ message: 'refused', url: '', requestBodyValues: {}, statusCode: reply.status, isRetryable: false });
+      }
       if (Array.isArray(reply)) {
         return {
           stream: simulateReadableStream({
@@ -93,7 +96,8 @@ interface RunOptions {
 
 /** Runs the agent as the server does, with a client that answers its tool calls. */
 function run(agent: AISDKAgent, session: ClientSession, messages: ModelMessage[], options: RunOptions = {}): Promise<AgentResult> {
-  const { threadId = 'thread-1', onToolCall = (_id, answer) => answer(), abortSignal = new AbortController().signal } = options;
+  const { onToolCall = (_id, answer) => answer(), abortSignal = new AbortController().signal } = options;
+  const threadId = 'threadId' in options ? options.threadId! : 'thread-1';
   session.threadId = threadId;
   const input: AgentInput = {
     session,
@@ -337,20 +341,74 @@ describe('application state in the requests of AISDKAgent', () => {
     expect(outline(requests[5])).toEqual(['system:<home>', 'user:e']);
   });
 
-  test('starts over when the states that no longer apply are larger than the rest of the messages', async () => {
-    const big = (name: string) => ({ ...page(name), rows: 'x'.repeat(5000) });
-    const { agent, requests } = createAgent([['call-1'], ['call-2'], ['call-3'], 'done']);
+  test('starts over when the earlier states get too long', async () => {
+    const big = (name: string) => ({ ...page(name), rows: 'x'.repeat(20_000) });
+    const { agent, requests } = createAgent([['call-1'], ['call-2'], ['call-3'], ['call-4'], 'done']);
 
     await run(agent, createSession(big('home')), [user('a')], {
-      onToolCall: states({ 'call-1': big('list'), 'call-2': big('detail'), 'call-3': big('home') }),
+      onToolCall: states({ 'call-1': big('list'), 'call-2': big('detail'), 'call-3': big('home'), 'call-4': big('list') }),
     });
 
-    const history = ['user:a', 'assistant:call-1', 'tool:call-1'];
-    expect(outline(requests[1])).toEqual(['system:<home>', ...history, 'user:<list>']);
-    history.push('assistant:call-2', 'tool:call-2');
-    expect(outline(requests[2])).toEqual(['system:<detail>', ...history]);
-    history.push('assistant:call-3', 'tool:call-3');
-    expect(outline(requests[3])).toEqual(['system:<detail>', ...history, 'user:<home>']);
+    const history = ['user:a', 'assistant:call-1', 'tool:call-1', 'assistant:call-2', 'tool:call-2', 'assistant:call-3', 'tool:call-3'];
+    expect(outline(requests[2])).toEqual([
+      'system:<home>', ...history.slice(0, 3), 'user:<list>', ...history.slice(3, 5), 'user:<detail>',
+    ]);
+    expect(outline(requests[3])).toEqual(['system:<home>', ...history]);
+    expect(outline(requests[4])).toEqual(['system:<home>', ...history, 'assistant:call-4', 'tool:call-4', 'user:<list>']);
+  });
+
+  test('sends a refused request again without the earlier states, and the run goes on', async () => {
+    const { agent, requests } = createAgent([['call-1'], ['call-2'], { status: 400 }, ['call-3'], 'summary'], { maxSteps: 3 });
+
+    const result = await run(agent, createSession(page('home')), [user('a')], {
+      onToolCall: states({ 'call-1': page('list'), 'call-2': page('detail') }),
+    });
+
+    const history = ['user:a', 'assistant:call-1', 'tool:call-1', 'assistant:call-2', 'tool:call-2'];
+    expect(outline(requests[2])).toEqual([
+      'system:<home>', ...history.slice(0, 3), 'user:<list>', ...history.slice(3), 'user:<detail>',
+    ]);
+    expect(outline(requests[3])).toEqual(['system:<detail>', ...history]);
+    // The refused request does not count as a step.
+    expect(outline(requests[4])).toEqual([
+      'system:<detail>', ...history, 'assistant:call-3', 'tool:call-3', 'user:max steps reached, summarize progress',
+    ]);
+    expect(result.success).toBe(true);
+  });
+
+  test('a request that is refused without earlier states in it fails the run', async () => {
+    const { agent, requests } = createAgent([['call-1'], { status: 400 }, { status: 400 }]);
+
+    const result = await run(agent, createSession(page('home')), [user('a')], { onToolCall: states({ 'call-1': page('list') }) });
+
+    expect(result.success).toBe(false);
+    expect(requests).toHaveLength(3);
+  });
+
+  test('a run after an error that says nothing about the request repeats the states where they were', async () => {
+    const { agent, requests } = createAgent([['call-1'], { status: 529 }, 'done']);
+    const session = createSession(page('home'));
+
+    const failed = await run(agent, session, [user('a')], { onToolCall: states({ 'call-1': page('list') }) });
+    expect(failed.success).toBe(false);
+    await run(agent, session, [
+      user('a'),
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'openPage', input: {} }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'call-1', toolName: 'openPage', output: { type: 'json', value: { success: true } } }] },
+      user('again'),
+    ]);
+
+    expect(outline(requests[2])).toEqual([
+      'system:<home>', 'user:a', 'assistant:call-1', 'tool:call-1', 'user:<list>', 'user:again',
+    ]);
+  });
+
+  test('a run without a thread ID gets the state', async () => {
+    const { agent, requests } = createAgent(['done']);
+
+    await run(agent, createSession(page('home')), [user('a')], { threadId: undefined });
+
+    expect(outline(requests[0])).toEqual(['system:<home>', 'user:a']);
   });
 
   test('text in the state cannot close the block around it', async () => {

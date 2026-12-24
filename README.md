@@ -396,7 +396,7 @@ When you call `useAI`, you can provide a prompt that is used to tell the LLM the
 
 If `tools` or `prompt` change, they will cause `useAI` to be re-rendered, so the LLM will always have the latest state whenever you invoke it.
 
-When the state changes during a chat, the server adds the new state to the conversation and tells the LLM that it replaces the earlier ones. The earlier states stay in the conversation, which keeps it cacheable (see [Prompt Caching](#prompt-caching)). So keep large data that changes often out of `prompt`, and return it from a tool instead.
+When the state changes during a chat, the server adds the new state to the requests and tells the LLM that it replaces the earlier ones. The earlier states stay in the requests, which keeps them cacheable (see [Prompt Caching](#prompt-caching)). So keep large data that changes often out of `prompt`, and return it from a tool instead.
 
 ### Returning results of a tool to the AI
 
@@ -1405,7 +1405,7 @@ defineServerTool(
 
 ### Prompt Caching
 
-LLM providers charge less for the start of a request that they have already seen. A chat sends its whole history on every step, so this is a large part of the cost. OpenAI and Gemini models cache automatically. For Anthropic models, set `cacheBreakpoint` on `AISDKAgent`:
+LLM providers charge less for the start of a request that they have already seen. A chat sends its whole history on every step, so the repeated history is a large part of the cost. OpenAI and Gemini models cache automatically. For Anthropic models, set `cacheBreakpoint` on `AISDKAgent` (the 'batteries included' server does not set it):
 
 ```typescript
 new AISDKAgent({
@@ -1415,14 +1415,17 @@ new AISDKAgent({
 })
 ```
 
-`AISDKAgent` keeps the start of the request the same while a chat goes on. It sends the first application state in a system message. When the state changes, for example because a tool opened another page, it adds the new state after the tool results, or before the user's next message, as a user message in an `<application_state>` block. Later requests repeat it in the same place. These messages are not part of the chat history that the client gets.
+`AISDKAgent` keeps the start of the request the same while a chat goes on. It sends the first application state in a system message. When the state changes, for example because a tool opened another page, it adds the new state to the request as a user message in an `<application_state>` block, after the tool results or before the user's next message. Later requests repeat it in the same place. These messages are not part of the chat history that the client gets.
 
 The cache is still lost when:
 
-- The tools change. They come before everything else in the request.
+- The tools change. They come before everything else in the request. This includes opening a page whose components register their own tools with `useAI`.
 - The system prompt changes: `loadConfig` returns another one, or a run starts with a state when the run before had none (or the reverse), because the server adds an instruction to the system prompt only when there is a state.
 - The client reconnects, or the user opens another chat and comes back, after the state had changed. The server keeps the earlier states only for the current chat of a connection, so it starts over with the current state in the system message.
-- The states that no longer apply become larger than the rest of the messages. The server starts over then too, so that they do not fill the context window.
+- The earlier states are longer than 50,000 characters in total, or the provider refuses a request that contains them, for example because it does not fit the context window. The server starts over then too.
+- An older Claude model runs with extended thinking (Haiku 4.5, Sonnet 4.5, or models before Opus 4.5), and a state is added after tool results. The API then [drops the earlier thinking](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+
+Some newer Claude models also check that nothing before a thinking block has changed, and [can refuse the request](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks). On those models, a change of the tools or the system prompt, or starting over, can make the next request of a chat fail.
 
 Without a prompt cache, the earlier states only make the requests larger.
 

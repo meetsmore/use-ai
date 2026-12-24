@@ -40,7 +40,7 @@ import type {
 } from '../types';
 import { logger } from '../logger';
 import { applyCacheBreakpoints, type CacheBreakpointFn } from './anthropicCache';
-import { buildStepMessages, createSentStates, type SentStates } from './applicationState';
+import { buildStepMessages, createSentStates, startOver, type SentStates } from './applicationState';
 import { getToolAnnotations } from '../utils';
 import { toolNeedsApproval, createApprovalWrapper, type ToolExecutor } from './toolApproval';
 
@@ -83,6 +83,12 @@ function classifyApiError(error: unknown): { errorCode: ErrorCode; errorMessage:
   }
 
   return { errorCode, errorMessage };
+}
+
+/** True when the provider refused the request itself: sending the same request again fails again. */
+function isRequestRefused(error: unknown): boolean {
+  const statusCode = (error as APIError | undefined)?.statusCode;
+  return statusCode === 400 || statusCode === 413;
 }
 
 /**
@@ -354,7 +360,7 @@ export interface AISDKAgentConfig {
    * included as role: 'system' at index 0 when present.
    *
    * The application state is a role: 'system' message after the system prompt. A
-   * state that changed later is a role: 'user' message in the history.
+   * state that changed later is a role: 'user' message, and it can be the last one.
    *
    * @see https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
    *
@@ -608,7 +614,7 @@ export class AISDKAgent implements Agent {
    */
   private getSentStates(session: ClientSession, threadId: string): SentStates {
     let sentStates = this.sentStates.get(session);
-    if (sentStates?.threadId !== threadId) {
+    if (!sentStates || sentStates.threadId !== threadId) {
       sentStates = createSentStates(threadId, session.state);
       this.sentStates.set(session, sentStates);
     }
@@ -842,8 +848,19 @@ export class AISDKAgent implements Agent {
       const stream = span.wrap(createStream);
 
       // Process the stream for this step
-      for await (const chunk of stream.fullStream) {
-        this.processStreamChunk(chunk, ctx, stepCtx, events);
+      try {
+        for await (const chunk of stream.fullStream) {
+          this.processStreamChunk(chunk, ctx, stepCtx, events);
+        }
+      } catch (error) {
+        // The provider refused the request. The earlier application states can be the reason (they may not fit
+        // the context window), so do the step again without them.
+        if (!isRequestRefused(error) || ctx.sentStates.updates.length === 0) throw error;
+        logger.warn('Request refused, sending it again without the earlier application states', { stepIteration });
+        startOver(ctx.sentStates, ctx.session.state);
+        ctx.truncationFallbackPending = isTruncationFallbackStep;
+        stepIteration--;
+        continue;
       }
 
       // Check if stream was aborted BEFORE emitting STEP_FINISHED.

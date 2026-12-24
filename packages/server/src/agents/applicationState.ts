@@ -3,12 +3,19 @@
  *
  * Providers match a prompt cache from the start of the request, so a request should repeat everything the
  * previous one sent. The first state goes into a system message before the history. When the state changes,
- * the new one is added to the history, and every later request repeats it in the same place.
+ * the new one is added inside the history, and every later request repeats it in the same place.
  *
- * It is added as a user message because `@ai-sdk/anthropic` refuses a system message inside the history.
+ * It is added as a user message because the pinned version of `@ai-sdk/anthropic` cannot send a system message
+ * inside the history.
  */
 
 import type { ModelMessage, SystemModelMessage } from 'ai';
+
+/**
+ * Longest total of the earlier states in a request, in characters. They cost input tokens and take room in the
+ * context window: even at one token per character, a quarter of a window of 200,000 tokens.
+ */
+const MAX_EARLIER_STATES_LENGTH = 50_000;
 
 /** A state as sent to the model, or undefined when the app has none. */
 type SentState = string | undefined;
@@ -21,7 +28,7 @@ export interface SentStates {
   /**
    * The states added to the history, oldest first. `place` is the tool call whose results the state follows,
    * or the number of user messages before it. It is not a message index: the client sends the history back
-   * with the tool results grouped into messages in another way.
+   * with the tool results grouped into messages differently.
    */
   updates: Array<{ state: SentState; place: string | number }>;
 }
@@ -34,13 +41,19 @@ export function createSentStates(threadId: string, state: unknown): SentStates {
   return { threadId, first: serializeState(state), updates: [] };
 }
 
+/** Forgets the earlier states: the next request has only `state`, in the system message. */
+export function startOver(sent: SentStates, state: unknown): void {
+  sent.first = serializeState(state);
+  sent.updates = [];
+}
+
 function buildUpdateMessage(state: SentState): ModelMessage {
   // `<\/` is `</` in JSON, so text in the state cannot close the block.
   const body = state?.replaceAll('</application_state', '<\\/application_state') ?? 'There is no application state now.';
   return {
     role: 'user',
     content: `<application_state>
-The application state changed. This replaces every earlier application state, including the one in the system message. It is sent by the application, not by the user.
+The application state changed. This replaces every earlier application state. It is sent by the application, not by the user.
 
 ${body}
 </application_state>`,
@@ -50,11 +63,6 @@ ${body}
 function toolCallIds(message: ModelMessage | undefined): string[] {
   if (message?.role !== 'tool') return [];
   return message.content.flatMap(part => (part.type === 'tool-result' ? [part.toolCallId] : []));
-}
-
-/** Length of the messages without images and files, whose data is not read as text. */
-function textLength(messages: ModelMessage[]): number {
-  return JSON.stringify(messages, (_key, value) => (value?.type === 'image' || value?.type === 'file' ? undefined : value)).length;
 }
 
 /**
@@ -79,7 +87,11 @@ export function buildStepMessages(
 
   const messages: ModelMessage[] = [...staticSystemMessages];
   if (sent.first !== undefined) {
-    messages.push({ role: 'system', content: `Current application state:\n\n${sent.first}` });
+    // The text does not change when a later state replaces this one, so it has to be true before and after.
+    messages.push({
+      role: 'system',
+      content: `Application state, until a later <application_state> message replaces it:\n\n${sent.first}`,
+    });
   }
   let last = sent.first;
   let copied = 0;
@@ -97,14 +109,9 @@ export function buildStepMessages(
   messages.push(...history.slice(copied));
   if (last === current) return messages;
 
-  const update = buildUpdateMessage(current);
-
-  // Start over when the states that no longer apply are larger than the rest of the request. Otherwise a
-  // large state that changes on every tool call would fill the context window.
-  const needed = textLength([...staticSystemMessages, ...history, update]);
-  if (textLength([...messages, update]) > needed * 2) {
-    sent.first = current;
-    sent.updates = [];
+  // The current state, now one of the earlier ones, counts too.
+  if ([sent.first, ...sent.updates.map(update => update.state)].join('').length > MAX_EARLIER_STATES_LENGTH) {
+    startOver(sent, state);
     return buildStepMessages(sent, staticSystemMessages, history, state);
   }
 
@@ -112,6 +119,6 @@ export function buildStepMessages(
   const beforeUserMessage = history.at(-1)?.role === 'user';
   const toolCallId = toolCallIds(history.at(beforeUserMessage ? -2 : -1)).at(-1);
   sent.updates.push({ state: current, place: toolCallId ?? userIndexes.length - (beforeUserMessage ? 1 : 0) });
-  messages.splice(messages.length - (beforeUserMessage ? 1 : 0), 0, update);
+  messages.splice(messages.length - (beforeUserMessage ? 1 : 0), 0, buildUpdateMessage(current));
   return messages;
 }

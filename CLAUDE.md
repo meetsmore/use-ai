@@ -115,7 +115,7 @@ useAI({
 - Library waits for re-render before sending tool response to get updated state
 - Use `invisible: true` for components that don't re-render (e.g., providers)
 - Use `id` to differentiate multiple instances (prefixes tool names: `Row 1/updateLabel`)
-- `AISDKAgent` sends the first state in a system message and adds a changed state to the history as a user message (`packages/server/src/agents/applicationState.ts`). Do not change what an earlier request sent: the provider's prompt cache matches from the start of the request
+- `AISDKAgent` sends the first state in a system message. It adds a changed state to the request, inside the history, as a user message (`packages/server/src/agents/applicationState.ts`). Do not change what an earlier request sent: the provider's prompt cache matches from the start of the request
 
 **Suggestions:**
 - Aggregated from all mounted hooks

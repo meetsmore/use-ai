@@ -1406,7 +1406,7 @@ describe('AISDKAgent', () => {
       expect(step2StateMsg.content).toContain('/todo');
       expect(step2StateMsg.content).toContain('Buy groceries');
 
-      // Everything before it, also the initial state, should be identical across both steps
+      // Everything before it, including the initial state, should be identical across both steps
       expect(capturedPerStep[1].slice(0, -1)).toEqual(capturedPerStep[0]);
     });
   });
