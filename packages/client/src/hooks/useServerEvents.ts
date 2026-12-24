@@ -59,6 +59,8 @@ export type ChatStreamingPart =
       toolCallId: string;
       /** The name the tool was called by, including any `useAI` id prefix, e.g. "Row 1_updateLabel". */
       name: string;
+      /** The tool's `title` annotation as the server sent it with the call, e.g. "Search docs". */
+      title?: string;
       /** Args arrive as a JSON string, incomplete until the call is fully received. */
       args: string;
       status: ChatToolCallStatus;
@@ -380,7 +382,14 @@ export function useServerEvents({
       setExecutingTool({ toolCallId: e.toolCallId, name: e.toolCallName, title });
       setStreamingParts(prev => [
         ...prev,
-        { kind: 'tool_call', toolCallId: e.toolCallId, name: e.toolCallName, args: '', status: 'receiving-args' },
+        {
+          kind: 'tool_call',
+          toolCallId: e.toolCallId,
+          name: e.toolCallName,
+          ...(e.annotations?.title ? { title: e.annotations.title } : {}),
+          args: '',
+          status: 'receiving-args',
+        },
       ]);
     } else if (event.type === EventType.TOOL_CALL_END) {
       const toolCallEnd = event as ToolCallEndEvent;

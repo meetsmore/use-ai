@@ -110,6 +110,13 @@ export interface PersistedToolCall {
     arguments: string;
   };
   /**
+   * The tool's `title` annotation when it was called. Kept so the chat can
+   * still describe the call after a reload: the client never has the
+   * definition of a server or MCP tool. Display only, the model never sees it.
+   * @example "Search docs"
+   */
+  title?: string;
+  /**
    * Encrypted reasoning context for multi-turn preservation.
    * JSON-serialized provider metadata (e.g., Gemini's thoughtSignature).
    * Required for Gemini models where thoughtSignature must be sent back

@@ -7,6 +7,7 @@ import type {
   TextMessageStartEvent,
   TextMessageContentEvent,
   ToolCallStartEvent,
+  ToolCallStartExtensions,
   ToolCallArgsEvent,
   ToolCallEndEvent,
   ToolCallResultEvent,
@@ -117,7 +118,7 @@ export class UseAIClient {
 
   // Assistant message assembly (for tracking full conversation history)
   private _currentAssistantMessage: { id: string; role: 'assistant'; content: string } | null = null;
-  private _currentAssistantToolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string }; encryptedValue?: string }> = [];
+  private _currentAssistantToolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string }; title?: string; encryptedValue?: string }> = [];
   // Tool results collected during a turn, pushed to _messages in correct order at RUN_FINISHED
   private _pendingToolResults: Message[] = [];
 
@@ -125,6 +126,8 @@ export class UseAIClient {
   private currentToolCalls: Map<string, {
     name: string;
     args: string;
+    /** The tool's `title` annotation, saved with the call for the chat to show. */
+    title?: string;
   }> = new Map();
 
   // Reasoning/thinking assembly
@@ -238,10 +241,11 @@ export class UseAIClient {
 
     // Handle tool call streaming
     else if (event.type === EventType.TOOL_CALL_START) {
-      const e = event as ToolCallStartEvent;
+      const e = event as ToolCallStartEvent & ToolCallStartExtensions;
       this.currentToolCalls.set(e.toolCallId, {
         name: e.toolCallName,
         args: '',
+        ...(e.annotations?.title ? { title: e.annotations.title } : {}),
       });
     } else if (event.type === EventType.TOOL_CALL_ARGS) {
       const e = event as ToolCallArgsEvent;
@@ -261,6 +265,7 @@ export class UseAIClient {
             name: toolCall.name,
             arguments: toolCall.args,
           },
+          ...(toolCall.title ? { title: toolCall.title } : {}),
         });
       }
     }

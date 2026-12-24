@@ -14,6 +14,9 @@ import type {
 } from './chatSlots';
 import type { PersistedMessage } from '../providers/chatRepository/types';
 import { getTextFromStreamingParts } from '../utils/streamingParts';
+import { defineTool } from '../defineTool';
+import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import { RegisteredToolsContext } from './registeredTools';
 
 const message: PersistedMessage = {
   id: 'message-1',
@@ -230,16 +233,35 @@ describe('UseAIChat component slots', () => {
     expect(getByTestId('custom-pending')).toHaveTextContent('Filling the form');
   });
 
-  // TOOL_CALL_START opens a part, but a tool call is not the answer speaking.
-  // Handing that window to the provisional bubble draws an empty bubble and
-  // makes `executingTool` unreachable.
-  test('keeps PendingIndicator while a tool runs before the answer starts', () => {
+  const toolCallParts: ChatStreamingPart[] = [
+    { kind: 'tool_call', toolCallId: 'tool-1', name: 'fillForm', args: '{}', status: 'running' },
+  ];
+
+  test('drops PendingIndicator once a tool call has a row to show', () => {
     const { getByTestId, queryByTestId } = renderPanel(
       { PendingIndicator },
-      {
-        streamingParts: [{ kind: 'tool_call', toolCallId: 'tool-1', name: 'fillForm', args: '{}' }],
-        executingTool,
-      }
+      { streamingParts: toolCallParts, executingTool }
+    );
+
+    expect(getByTestId('chat-message-assistant-streaming')).toContainElement(getByTestId('tool-call-row'));
+    expect(queryByTestId('custom-pending')).toBeNull();
+  });
+
+  // Handing that window to the provisional bubble would draw an empty bubble.
+  test('keeps PendingIndicator while a tool without a row runs before the answer starts', () => {
+    const fillForm = defineTool('Fill the form', () => {}, { callLabel: false });
+    const { getByTestId, queryByTestId } = render(
+      <RegisteredToolsContext.Provider value={{ fillForm }}>
+        <UseAIChatPanel
+          onSendMessage={() => {}}
+          messages={[]}
+          loading
+          connected
+          streamingParts={toolCallParts}
+          executingTool={executingTool}
+          components={{ PendingIndicator }}
+        />
+      </RegisteredToolsContext.Provider>
     );
 
     expect(getByTestId('custom-pending')).toHaveTextContent('Filling the form');

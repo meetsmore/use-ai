@@ -515,6 +515,52 @@ function MyAppRouter() {
 
 The `UseAIProvider` chat selects 4 random suggestions from all mounted components for display in empty chat pages, users can click them to instantly send them as a message.
 
+### Tool Call Rows
+
+The chat shows every tool call as one line in the answer, where it was made: a spinner while it runs, then whether it finished, failed, was denied or was stopped. A saved chat shows the same lines.
+
+The text never contains the tool's name. It is a short phrase, taken from the first of these that has one:
+
+1. The tool's `callLabel`, a function of the call's arguments
+2. The tool's `annotations.title`. This is the one for server and MCP tools
+3. `strings.toolCall.fallbackLabel` (`Run an action`)
+
+To let the AI say what a call is for, give the tool an argument for it:
+
+```tsx
+const searchJobs = defineTool(
+  'Search jobs',
+  z.object({
+    query: z.string(),
+    purpose: z.string().describe('What this call does, in a few words for the user, e.g. "Search open jobs"'),
+  }),
+  (input) => search(input.query),
+  { callLabel: (input) => input.purpose }
+);
+```
+
+`strings.toolCall` turns the phrase into the text for each status, so a tool returns the same phrase for all of them:
+
+```tsx
+<UseAIProvider
+  serverUrl="ws://localhost:8081"
+  strings={{
+    toolCall: {
+      running: '{label}しています',
+      done: '{label}',
+      error: '{label}できませんでした',
+      rejected: '{label}（拒否しました）',
+      aborted: '{label}（中断しました）',
+      fallbackLabel: '処理を実行',
+    },
+  }}
+>
+```
+
+- `callLabel: false` shows no row. Use it for a tool that draws its own UI, such as a question to the user.
+- `callLabel` only runs with arguments that match the tool's schema. While they are still arriving, or when a saved call has arguments of an older shape, the row uses the title or the fallback phrase.
+- `callLabel` is not saved with the chat. A chat opened where the tool has not been registered since the page loaded shows its title or the fallback phrase, and a row for a tool with `callLabel: false`. Register such a tool where the chat is.
+
 ### Destructive Tool Approval
 
 For destructive operations (delete, remove, etc.), you can require explicit user approval before the tool executes. This respects the MCP `destructiveHint` annotation to mark tools that need confirmation.

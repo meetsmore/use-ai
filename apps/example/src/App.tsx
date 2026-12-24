@@ -23,6 +23,7 @@ import DestructiveApprovalPage from './pages/DestructiveApprovalPage';
 import RuntimeApprovalPage from './pages/RuntimeApprovalPage';
 import ServerRuntimeApprovalPage from './pages/ServerRuntimeApprovalPage';
 import McpRuntimeApprovalPage from './pages/McpRuntimeApprovalPage';
+import ToolCallRowsPage from './pages/ToolCallRowsPage';
 import MultimodalPage from './pages/MultimodalPage';
 import MultiAgentPage from './pages/MultiAgentPage';
 import BeforeRunAgentPage from './pages/BeforeRunAgentPage';
@@ -71,6 +72,7 @@ const NAV_CATEGORIES: NavCategory[] = [
       { path: '/theme-i18n', label: 'Theme & i18n' },
       { path: '/submit-mode', label: 'Submit Mode (Enter key)' },
       { path: '/suggestions', label: 'Suggestions' },
+      { path: '/tool-call-rows', label: 'Tool Call Rows' },
       { path: '/destructive-approval', label: 'Destructive Approval' },
       { path: '/runtime-approval', label: 'Runtime Approval (Client)' },
       { path: '/server-runtime-approval', label: 'Runtime Approval (Server)' },
@@ -179,6 +181,7 @@ function AppContent() {
         <Route path="/theme-i18n"><ThemeI18nPage /></Route>
         <Route path="/submit-mode"><SubmitModePage /></Route>
         <Route path="/suggestions"><SuggestionsPage /></Route>
+        <Route path="/tool-call-rows"><ToolCallRowsPage /></Route>
         <Route path="/destructive-approval"><DestructiveApprovalPage /></Route>
         <Route path="/runtime-approval"><RuntimeApprovalPage /></Route>
         <Route path="/server-runtime-approval"><ServerRuntimeApprovalPage /></Route>

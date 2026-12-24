@@ -1,5 +1,7 @@
 import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import type { ToolsDefinition } from '../defineTool';
 import type { ReasoningPart } from '../types';
+import { isToolCallRow } from './toolCallRows';
 
 /**
  * Flattening the ordered parts of an in-flight run into what one bubble shows.
@@ -30,13 +32,12 @@ export function getReasoningPartsFromStreamingParts(parts: ChatStreamingPart[]):
 }
 
 /**
- * Whether the answer itself has started, that is, whether any step has produced
- * text or reasoning.
+ * Whether the answer has something to show: text, reasoning or a tool call row.
  *
- * A tool call opens a part before the answer says anything, and a step opens an
- * empty text part before its first delta. Neither is something to show, so the
- * run stays with the pending indicator until this turns true.
+ * A step opens an empty text part before its first delta, and a tool can ask
+ * for no row (`callLabel: false`). Neither is something to show, so the run
+ * stays with the pending indicator until this turns true.
  */
-export function hasStreamedAnswerContent(parts: ChatStreamingPart[]): boolean {
-  return parts.some((part) => part.kind !== 'tool_call' && part.text.length > 0);
+export function hasStreamedAnswerContent(parts: ChatStreamingPart[], tools: ToolsDefinition): boolean {
+  return parts.some((part) => (part.kind === 'tool_call' ? isToolCallRow(part, tools) : part.text.length > 0));
 }

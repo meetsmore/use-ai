@@ -89,6 +89,7 @@ export function getTurnParts(sourceMessages: PersistedMessage[]): ChatStreamingP
         kind: 'tool_call',
         toolCallId: toolCall.id,
         name: toolCall.function.name,
+        ...(toolCall.title ? { title: toolCall.title } : {}),
         args: toolCall.function.arguments,
         ...(result === undefined ? { status: 'aborted' } : { status: getToolCallStatus(result), result }),
       });
