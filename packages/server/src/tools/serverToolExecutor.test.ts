@@ -21,14 +21,15 @@ function createTestSession(overrides: Partial<ClientSession> = {}): ClientSessio
     clientId: 'client-1',
     ipAddress: '127.0.0.1',
     socket: {} as never,
-    threadId: 'thread-1',
-    tools: [],
-    state: null,
     pendingToolCalls: new Map(),
     pendingToolApprovals: new Map(),
-    currentRunId: 'run-1',
     ...overrides,
   };
+}
+
+/** The run a tool is called in, as the executor needs it. */
+function createTestRun(overrides: { session?: ClientSession; state?: unknown } = {}) {
+  return { session: createTestSession(), runId: 'run-1', state: null, ...overrides };
 }
 
 function createTestServerTool(
@@ -55,9 +56,9 @@ describe('createServerToolExecutor', () => {
       return { result: 'ok' };
     });
 
-    const session = createTestSession({ state: { page: 'home' } });
+    const session = createTestSession();
     const abortSignal = new AbortController().signal;
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const executor = createServerToolExecutor(tool, createTestRun({ session, state: { page: 'home' } }), createMockEvents());
     const result = await executor({ city: 'Tokyo' }, { toolCallId: 'tc-1', abortSignal });
 
     expect(result).toEqual({ result: 'ok' });
@@ -75,7 +76,7 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), createMockEvents());
 
     await expect(
       executor({}, { toolCallId: 'tc-1' })
@@ -88,28 +89,13 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), createMockEvents());
     const result = await executor({ value: 21 }, { toolCallId: 'tc-1' });
 
     expect(result).toEqual({ doubled: 42 });
   });
 
-  test('uses empty string for runId when currentRunId is undefined', async () => {
-    let capturedContext: ServerToolContext | undefined;
-
-    const tool = createTestServerTool(async (_args, context) => {
-      capturedContext = context;
-      return 'ok';
-    });
-
-    const session = createTestSession({ currentRunId: undefined });
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
-    await executor({}, { toolCallId: 'tc-1' });
-
-    expect(capturedContext!.runId).toBe('');
-  });
-
-  test('reads current session state at execution time', async () => {
+  test("reads the run's current state at execution time", async () => {
     let capturedState: unknown;
 
     const tool = createTestServerTool(async (_args, context) => {
@@ -117,11 +103,11 @@ describe('createServerToolExecutor', () => {
       return 'ok';
     });
 
-    const session = createTestSession({ state: { count: 0 } });
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const run = createTestRun({ state: { count: 0 } });
+    const executor = createServerToolExecutor(tool, run, createMockEvents());
 
     // Update state after creating executor but before calling it
-    session.state = { count: 42 };
+    run.state = { count: 42 };
 
     await executor({}, { toolCallId: 'tc-1' });
 
@@ -132,7 +118,7 @@ describe('createServerToolExecutor', () => {
     const tool = createTestServerTool(async () => 'result');
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), createMockEvents());
     await executor({}, { toolCallId: 'tc-1' });
 
     expect(session.pendingToolCalls.size).toBe(0);
@@ -147,7 +133,7 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, createMockEvents());
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), createMockEvents());
     await executor({}, { toolCallId: 'tc-1' });
 
     expect(hasRequestApproval).toBe(true);
@@ -178,7 +164,7 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, mockEvents);
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), mockEvents);
     const result = await executor({}, { toolCallId: 'tc-1' });
 
     expect(result).toEqual({ approved: true });
@@ -208,7 +194,7 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const result = await createServerToolExecutor(tool, session, mockEvents)({}, { toolCallId: 'tc-1' }) as { approved: boolean; reason?: string };
+    const result = await createServerToolExecutor(tool, createTestRun({ session }), mockEvents)({}, { toolCallId: 'tc-1' }) as { approved: boolean; reason?: string };
 
     expect((emittedEvents[0] as Record<string, unknown>).acceptsModifiedArgs).toBeUndefined();
     expect(result.approved).toBe(false);
@@ -236,7 +222,7 @@ describe('createServerToolExecutor', () => {
     });
 
     const session = createTestSession();
-    const executor = createServerToolExecutor(tool, session, mockEvents);
+    const executor = createServerToolExecutor(tool, createTestRun({ session }), mockEvents);
     const result = await executor({}, { toolCallId: 'tc-2' });
 
     expect(result).toEqual({ approved: false, reason: 'Too dangerous' });
@@ -251,7 +237,7 @@ describe('createServerToolExecutor', () => {
         z.object({ id: z.string() })
       );
 
-      const executor = createServerToolExecutor(tool, createTestSession(), createMockEvents());
+      const executor = createServerToolExecutor(tool, createTestRun(), createMockEvents());
       const result = await executor({ id: { $ne: null } }, { toolCallId: 'tc-1' }) as { error: boolean; message: string };
 
       expect(called).toBe(false);
@@ -268,7 +254,7 @@ describe('createServerToolExecutor', () => {
         z.object({ id: z.string(), limit: z.number().default(10) })
       );
 
-      const executor = createServerToolExecutor(tool, createTestSession(), createMockEvents());
+      const executor = createServerToolExecutor(tool, createTestRun(), createMockEvents());
       await executor({ id: 'u1', extra: 'x' }, { toolCallId: 'tc-1' });
 
       expect(capturedArgs).toEqual({ id: 'u1', limit: 10 });
@@ -281,7 +267,7 @@ describe('createServerToolExecutor', () => {
         z.object({ id: z.string() }).refine(async (v) => v.id !== 'blocked', { message: 'blocked id' })
       );
 
-      const executor = createServerToolExecutor(tool, createTestSession(), createMockEvents());
+      const executor = createServerToolExecutor(tool, createTestRun(), createMockEvents());
 
       expect(await executor({ id: 'u1' }, { toolCallId: 'tc-1' })).toBe('ok');
       const rejected = await executor({ id: 'blocked' }, { toolCallId: 'tc-2' }) as { error: boolean; message: string };
@@ -293,7 +279,7 @@ describe('createServerToolExecutor', () => {
       let capturedArgs: unknown;
       const tool = createTestServerTool((args) => { capturedArgs = args; return 'ok'; });
 
-      const executor = createServerToolExecutor(tool, createTestSession(), createMockEvents());
+      const executor = createServerToolExecutor(tool, createTestRun(), createMockEvents());
       await executor({ anything: 1 }, { toolCallId: 'tc-1' });
 
       expect(capturedArgs).toEqual({ anything: 1 });

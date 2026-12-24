@@ -25,6 +25,7 @@ import type {
   ToolCallResultEvent,
   RunStartedEvent,
   RunFinishedEvent,
+  RunTraceExtensions,
   RunErrorEvent,
   StateSnapshotEvent,
   MessagesSnapshotEvent,
@@ -116,20 +117,15 @@ interface ResolvedRunConfig {
  * All fields are local to one call — no cross-request sharing.
  */
 interface RunContext {
-  // From input (read-only after creation)
-  readonly session: ClientSession;
-  readonly runId: string;
-  /** Original unsanitized messages from input, used for conversationHistory returns */
-  readonly messages: ModelMessage[];
-  readonly tools: ToolDefinition[];
-  readonly state: unknown;
-  readonly originalInput: AgentInput['originalInput'];
-  readonly mcpHeaders: AgentInput['mcpHeaders'];
+  /**
+   * The run as the server holds it. Its `tools` and `state` are replaced during the run, so
+   * they are read from here at each step. Its `messages` are the unsanitized ones, used for
+   * conversationHistory returns.
+   */
+  readonly input: AgentInput;
   readonly staticSystemMessages: SystemModelMessage[] | undefined;
   /** Effective config for this run (from hooks.loadConfig, defaults applied) */
   readonly resolved: ResolvedRunConfig;
-  /** Abort signal of this run (runs can overlap on one session) */
-  readonly abortSignal: AbortSignal;
 
   // Streaming state (mutated during run)
   streamTextStarted: boolean;
@@ -527,9 +523,10 @@ export class AISDKAgent implements Agent {
 
     const ctx = this.createRunContext(input, runConfig);
 
-    this.emitRunStartEvents(ctx, events);
-
+    // The span comes first: RUN_STARTED tells the page the trace of the run.
     const span = this.startTelemetrySpan(ctx);
+
+    this.emitRunStartEvents(ctx, events, span.traceId);
 
     try {
       this.logRunStart(ctx);
@@ -545,14 +542,7 @@ export class AISDKAgent implements Agent {
    * config. Builds the system messages and initializes all mutable state.
    */
   private createRunContext(input: AgentInput, runConfig: AISDKRunConfig): RunContext {
-    const { session, runId, messages, tools, state, systemPrompt: runtimeSystemPrompt, originalInput, mcpHeaders } = input;
-
-    // Sync session.tools with input.tools if not already set
-    // This ensures tools are available for step-by-step execution
-    // (In production, server sets session.tools before calling run; in tests, input.tools may differ)
-    if (session.tools.length === 0 && tools.length > 0) {
-      session.tools = tools;
-    }
+    const { messages, systemPrompt: runtimeSystemPrompt } = input;
 
     // Config system prompt from the hook (empty string treated as absent),
     // combined with any per-request system prompt from AgentInput.
@@ -563,15 +553,8 @@ export class AISDKAgent implements Agent {
     const sanitizedInputMessages = this.sanitizeMessages(messages);
 
     return {
-      session,
-      runId,
-      messages,
-      tools,
-      state,
-      originalInput,
-      mcpHeaders,
+      input,
       staticSystemMessages,
-      abortSignal: input.abortSignal,
       resolved: {
         model: runConfig.model,
         temperature: runConfig.temperature,
@@ -612,7 +595,7 @@ export class AISDKAgent implements Agent {
 
     events.emit<RunStartedEvent>({
       type: EventType.RUN_STARTED,
-      threadId: input.session.threadId,
+      threadId: input.threadId,
       runId: input.runId,
       timestamp: Date.now(),
     });
@@ -636,30 +619,33 @@ export class AISDKAgent implements Agent {
    * forwardedProps (auth tokens, MCP headers, and anything a plugin wrote into them)
    * back over the connection, and the client already sent it.
    */
-  private emitRunStartEvents(ctx: RunContext, events: EventEmitter): void {
-    events.emit<RunStartedEvent>({
+  private emitRunStartEvents(ctx: RunContext, events: EventEmitter, traceId: string | undefined): void {
+    events.emit<RunStartedEvent & RunTraceExtensions>({
       type: EventType.RUN_STARTED,
-      threadId: ctx.session.threadId,
-      runId: ctx.runId,
+      threadId: ctx.input.threadId,
+      runId: ctx.input.runId,
+      // The trace of the run, when it is traced. The page keeps it for the answer of a run
+      // that does not finish (the user stops it), so that answer can get feedback too.
+      ...(traceId ? { traceId } : {}),
       timestamp: Date.now(),
     });
 
     events.emit<MessagesSnapshotEvent>({
       type: EventType.MESSAGES_SNAPSHOT,
-      messages: ctx.originalInput.messages,
+      messages: ctx.input.originalInput.messages,
       timestamp: Date.now(),
     });
 
     events.emit<StateSnapshotEvent>({
       type: EventType.STATE_SNAPSHOT,
-      snapshot: ctx.state,
+      snapshot: ctx.input.state,
       timestamp: Date.now(),
     });
   }
 
   /** The client's `forwardedProps.telemetryMetadata`, or an empty object. */
   private clientTelemetryMetadata(ctx: RunContext): Record<string, unknown> {
-    return (ctx.originalInput.forwardedProps as UseAIForwardedProps | undefined)?.telemetryMetadata ?? {};
+    return (ctx.input.originalInput.forwardedProps as UseAIForwardedProps | undefined)?.telemetryMetadata ?? {};
   }
 
   /**
@@ -668,7 +654,7 @@ export class AISDKAgent implements Agent {
    */
   private runSessionId(ctx: RunContext): string {
     const sessionId = this.clientTelemetryMetadata(ctx).sessionId;
-    return typeof sessionId === 'string' && sessionId !== '' ? sessionId : ctx.session.clientId;
+    return typeof sessionId === 'string' && sessionId !== '' ? sessionId : ctx.input.session.clientId;
   }
 
   /** Telemetry metadata shared by the run span and every step. The server keys come last and always win. */
@@ -676,9 +662,9 @@ export class AISDKAgent implements Agent {
     return {
       ...this.clientTelemetryMetadata(ctx),
       sessionId: this.runSessionId(ctx),
-      threadId: ctx.session.threadId,
-      runId: ctx.runId,
-      ipAddress: ctx.session.ipAddress,
+      threadId: ctx.input.threadId,
+      runId: ctx.input.runId,
+      ipAddress: ctx.input.session.ipAddress,
     };
   }
 
@@ -693,7 +679,7 @@ export class AISDKAgent implements Agent {
     }
     const span = startRunSpan({ runId, sessionId, attributes });
 
-    const lastUserMessage = [...ctx.messages].reverse().find(m => m.role === 'user');
+    const lastUserMessage = [...ctx.input.messages].reverse().find(m => m.role === 'user');
     if (lastUserMessage) {
       span.setInput(lastUserMessage.content);
     }
@@ -706,15 +692,15 @@ export class AISDKAgent implements Agent {
    */
   private logRunStart(ctx: RunContext): void {
     logger.info('Sending to AI SDK model (streaming)', {
-      clientId: ctx.session.clientId,
-      messageCount: ctx.messages.length,
-      toolCount: ctx.tools.length,
+      clientId: ctx.input.session.clientId,
+      messageCount: ctx.input.messages.length,
+      toolCount: ctx.input.tools.length,
     });
 
     logger.apiRequest({
-      tools: ctx.tools.map((t) => t.name),
-      messageCount: ctx.messages.length,
-      messages: ctx.messages.map((msg: ModelMessage) => ({
+      tools: ctx.input.tools.map((t) => t.name),
+      messageCount: ctx.input.messages.length,
+      messages: ctx.input.messages.map((msg: ModelMessage) => ({
         role: msg.role,
         preview:
           typeof msg.content === 'string'
@@ -744,7 +730,7 @@ export class AISDKAgent implements Agent {
       ctx.truncationFallbackPending = false;
 
       const stepCtx: StepContext = {
-        currentTools: ctx.session.tools,
+        currentTools: ctx.input.tools,
         activeToolCalls: new Map(),
         completedToolCalls: new Set(),
         stepHadToolCalls: false,
@@ -758,8 +744,8 @@ export class AISDKAgent implements Agent {
         stepFinishReason: undefined,
       };
 
-      // Build dynamic state message from current session state (refreshed each step)
-      const stateMessage = this.buildStateMessage(ctx.session.state);
+      // Build dynamic state message from the run's current state (refreshed each step)
+      const stateMessage = this.buildStateMessage(ctx.input.state);
 
       // Assemble messages: static system messages + dynamic state + conversation
       const messagesForStep: ModelMessage[] = [
@@ -772,7 +758,7 @@ export class AISDKAgent implements Agent {
       const stepConfig = {
         messages: messagesForStep,
         tools: stepCtx.currentTools.length > 0
-          ? (this.sanitizeToolsForAPI(this.filterTools(stepCtx.currentTools), ctx.session, events, ctx.mcpHeaders) as any)
+          ? (this.sanitizeToolsForAPI(this.filterTools(stepCtx.currentTools), ctx.input, events) as any)
           : undefined,
         metadata: {
           ...this.runTelemetryMetadata(ctx),
@@ -809,7 +795,7 @@ export class AISDKAgent implements Agent {
         stopWhen: stepCountIs(1),
         maxOutputTokens: stepMaxOutputTokens,
         temperature: ctx.resolved.temperature,
-        abortSignal: ctx.abortSignal,
+        abortSignal: ctx.input.abortSignal,
         providerOptions: ctx.resolved.providerOptions,
         experimental_telemetry: span.active
           ? { isEnabled: true, functionId: 'use-ai', metadata: stepConfig.metadata }
@@ -836,13 +822,8 @@ export class AISDKAgent implements Agent {
       // the missing tool_result, leaving an orphaned tool_use that breaks the
       // next request. An aborted step is not "finished": skip STEP_FINISHED and
       // let finalizeAbortedRun synthesize the {aborted:true} results instead.
-      if (ctx.abortSignal.aborted) {
-        span.endWithError(abortReasonMessage(ctx.abortSignal));
-        events.emit<RunErrorEvent>({
-          type: EventType.RUN_ERROR,
-          message: ErrorCode.ABORTED,
-          timestamp: Date.now(),
-        });
+      if (ctx.input.abortSignal.aborted) {
+        this.endAbortedRun(ctx, events, span);
         throw new AbortError();
       }
 
@@ -892,7 +873,7 @@ export class AISDKAgent implements Agent {
       logger.debug('Continuing to next step after tool calls', {
         stepIteration,
         newMessageCount: ctx.currentMessages.length,
-        updatedToolCount: ctx.session.tools.length,
+        updatedToolCount: ctx.input.tools.length,
       });
     }
   }
@@ -1425,7 +1406,7 @@ export class AISDKAgent implements Agent {
       return {
         success: false,
         error: 'Empty response from AI',
-        conversationHistory: ctx.messages,
+        conversationHistory: ctx.input.messages,
       };
     }
 
@@ -1439,23 +1420,39 @@ export class AISDKAgent implements Agent {
 
     span.setOutput(ctx.finalText);
 
-    // Get trace ID captured by span processor (for Langfuse feedback linking)
-    // Must be called before span.end() since end() calls popTraceIdForRun internally
-    const traceId = span.popTraceId();
     span.end();
 
-    events.emit<RunFinishedEvent>({
+    events.emit<RunFinishedEvent & RunTraceExtensions>({
       type: EventType.RUN_FINISHED,
-      threadId: ctx.session.threadId,
-      runId: traceId || ctx.runId,
+      threadId: ctx.input.threadId,
+      runId: ctx.input.runId,
+      // The trace of the run, when it is traced: feedback on the answer is sent with it.
+      ...(span.traceId ? { traceId: span.traceId } : {}),
       result: ctx.finalText,
       timestamp: Date.now(),
     });
 
     return {
       success: true,
-      conversationHistory: [...ctx.messages, ...ctx.allResponseMessages],
+      conversationHistory: [...ctx.input.messages, ...ctx.allResponseMessages],
     };
+  }
+
+  /**
+   * Ends the span of an aborted run and tells the client (RUN_ERROR with ABORTED).
+   *
+   * The AI SDK's span of the model call never ends for a stopped stream, so it is not
+   * exported. What the run had answered is put on the run span: feedback on a stopped
+   * answer names this trace, and the trace shows what was rated.
+   */
+  private endAbortedRun(ctx: RunContext, events: EventEmitter, span: ReturnType<typeof startRunSpan>): void {
+    if (ctx.finalText) span.setOutput(ctx.finalText);
+    span.endWithError(abortReasonMessage(ctx.input.abortSignal));
+    events.emit<RunErrorEvent>({
+      type: EventType.RUN_ERROR,
+      message: ErrorCode.ABORTED,
+      timestamp: Date.now(),
+    });
   }
 
   /**
@@ -1470,28 +1467,23 @@ export class AISDKAgent implements Agent {
   ): AgentResult {
     // Handle abort as a non-error early return
     if (error instanceof AbortError) {
-      return { success: false, error: 'Run aborted', conversationHistory: ctx.messages };
+      return { success: false, error: 'Run aborted', conversationHistory: ctx.input.messages };
     }
 
     // Normal aborts throw AbortError and are handled above. This is a guard for
     // when a non-AbortError is thrown while the abort signal is set (e.g. a
     // model/tool error racing with the abort): report it as ABORTED so the
     // client persists partial state instead of seeing a generic error.
-    if (ctx.abortSignal.aborted) {
-      span.endWithError(abortReasonMessage(ctx.abortSignal));
-      events.emit<RunErrorEvent>({
-        type: EventType.RUN_ERROR,
-        message: ErrorCode.ABORTED,
-        timestamp: Date.now(),
-      });
-      return { success: false, error: 'Run aborted', conversationHistory: ctx.messages };
+    if (ctx.input.abortSignal.aborted) {
+      this.endAbortedRun(ctx, events, span);
+      return { success: false, error: 'Run aborted', conversationHistory: ctx.input.messages };
     }
 
     span.endWithError(error instanceof Error ? error.message : String(error));
 
     logger.error('Error calling AI SDK model', {
       error: error instanceof Error ? error.message : 'Unknown error',
-      clientId: ctx.session.clientId,
+      clientId: ctx.input.session.clientId,
     });
 
     const { errorCode, errorMessage } = classifyApiError(error);
@@ -1499,13 +1491,13 @@ export class AISDKAgent implements Agent {
     // Record pre-streamText errors to Langfuse (post-streamText errors are captured by AI SDK OTEL)
     if (!ctx.streamTextStarted) {
       span.recordError({
-        runId: ctx.runId,
+        runId: ctx.input.runId,
         errorCategory: 'pre_stream_error',
         errorMessage,
-        sessionId: ctx.session.clientId,
-        threadId: ctx.session.threadId,
-        ipAddress: ctx.session.ipAddress,
-        metadata: { ...this.clientTelemetryMetadata(ctx), errorCode, toolCount: ctx.tools.length, messageCount: ctx.messages.length },
+        sessionId: ctx.input.session.clientId,
+        threadId: ctx.input.threadId,
+        ipAddress: ctx.input.session.ipAddress,
+        metadata: { ...this.clientTelemetryMetadata(ctx), errorCode, toolCount: ctx.input.tools.length, messageCount: ctx.input.messages.length },
       });
     }
 
@@ -1518,7 +1510,7 @@ export class AISDKAgent implements Agent {
     return {
       success: false,
       error: errorMessage,
-      conversationHistory: ctx.messages,
+      conversationHistory: ctx.input.messages,
     };
   }
 
@@ -1547,10 +1539,10 @@ export class AISDKAgent implements Agent {
   }
 
   /**
-   * Builds a dynamic state system message from the current session state.
+   * Builds a dynamic state system message from the run's current state.
    * This is rebuilt each step to reflect state changes from tool executions (e.g., navigation).
    *
-   * @param state - Current application state from session
+   * @param state - Current application state of the run
    * @returns A SystemModelMessage with the state, or undefined if no state
    */
   private buildStateMessage(state: unknown): SystemModelMessage | undefined {
@@ -1677,12 +1669,12 @@ export class AISDKAgent implements Agent {
 
   private sanitizeToolsForAPI(
     tools: ToolDefinition[],
-    session: ClientSession,
-    events: EventEmitter,
-    mcpHeaders: McpHeadersMap | undefined
+    run: AgentInput,
+    events: EventEmitter
   ): Record<string, unknown> {
+    const { session, mcpHeaders } = run;
     const toolsObject: Record<string, unknown> = {};
-    const clientToolExecutor = createClientToolExecutor(session);
+    const clientToolExecutor = createClientToolExecutor(run);
 
     for (const toolDef of tools) {
       // Ensure parameters has a type field (required by Anthropic API)
@@ -1697,7 +1689,7 @@ export class AISDKAgent implements Agent {
       if (isRemoteTool(toolDef)) {
         baseExecutor = this.createMcpToolExecutor(toolDef, session, events, mcpHeaders);
       } else if (isServerTool(toolDef)) {
-        baseExecutor = createServerToolExecutor(toolDef, session, events);
+        baseExecutor = createServerToolExecutor(toolDef, run, events);
       } else {
         baseExecutor = clientToolExecutor;
       }

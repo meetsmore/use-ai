@@ -31,8 +31,20 @@ export interface ClientConnection {
 }
 
 /**
- * Context for a single client session.
- * Contains all state needed for multi-turn conversations and tool coordination.
+ * A client tool call that waits for the page's result. It belongs to the run that made the
+ * call: the run's signal removes it, and the page's new tools and state go to that run.
+ */
+export interface PendingToolCall {
+  /** Ends the wait with the client's result (a JSON string). */
+  resolve(content: string): void;
+  /** The run that waits. */
+  run: Pick<AgentInput, 'tools' | 'state'>;
+}
+
+/**
+ * Context for a single client connection.
+ * It holds what lives as long as the connection. What belongs to one run (thread, run id,
+ * tools, state) is in that run's `AgentInput`: runs can overlap on one connection.
  */
 export interface ClientSession {
   /** Unique identifier for this client connection (`client-<uuid v4>`, unique across processes) */
@@ -41,16 +53,8 @@ export interface ClientSession {
   ipAddress: string;
   /** Connection to the client. Emit named payloads on it to reach the client. */
   socket: ClientConnection;
-  /** Unique identifier for the conversation thread */
-  threadId: string;
-  /** ID of the currently executing run (if any) */
-  currentRunId?: string;
-  /** Tools available to the AI agent for this session */
-  tools: ToolDefinition[];
-  /** Current application state (AG-UI format) */
-  state: unknown;
-  /** Map of pending tool calls awaiting results from the client. Key: toolCallId, Value: resolver function */
-  pendingToolCalls: Map<string, (content: string) => void>;
+  /** Client tool calls awaiting results from the client, of every run in flight. Key: toolCallId */
+  pendingToolCalls: Map<string, PendingToolCall>;
   /** Cached MCP tools for this session, keyed by endpoint URL */
   mcpToolsCache?: Map<string, ToolDefinition[]>;
   /** Hash of auth headers used for cache key */
@@ -60,11 +64,12 @@ export interface ClientSession {
   /** Map of pending tool approvals awaiting user decision. Key: toolCallId, Value: resolver function */
   pendingToolApprovals: Map<string, (result: ToolApprovalResult) => void>;
   /**
-   * `runId` of every RUN_FINISHED event sent on this connection (the Langfuse trace ID when
-   * tracing is on). `FeedbackPlugin` accepts feedback only for these, so only a client whose run
-   * passed the server's auth hooks can write feedback. Set by `UseAIServer`.
+   * `traceId` of every RUN_STARTED and RUN_FINISHED event sent on this connection (the
+   * Langfuse trace ID; a run that is not traced has none). `FeedbackPlugin` accepts feedback
+   * only for these, so only a client whose run passed the server's auth hooks can write
+   * feedback. Set by `UseAIServer`.
    */
-  finishedRunIds?: Set<string>;
+  runTraceIds?: Set<string>;
 }
 
 /**
@@ -76,11 +81,16 @@ export interface AgentInput {
   session: ClientSession;
   /** The unique identifier for this run */
   runId: string;
+  /** The conversation thread this run belongs to */
+  threadId: string;
   /** Conversation history in AI SDK ModelMessage format */
   messages: ModelMessage[];
-  /** Available tools that the agent can call */
+  /**
+   * Tools the agent can call now. The server replaces the array when a tool result of this
+   * run brings the page's new tools (e.g. after navigation), so read it at each step.
+   */
   tools: ToolDefinition[];
-  /** Current application state (if any) */
+  /** Application state now (if any). Replaced like `tools`, so read it at each step. */
   state: unknown;
   /** Optional system prompt to guide the agent */
   systemPrompt?: string;
@@ -95,7 +105,7 @@ export interface AgentInput {
    */
   mcpHeaders?: import('@meetsmore-oss/use-ai-core').McpHeadersMap;
   /**
-   * Abort signal of this run. Aborted by `abort_run` or when the client disconnects.
+   * Abort signal of this run. Aborted by `abort_run`, when the client disconnects, and when the run ends.
    * Runs can overlap on one session, so each run has its own signal.
    */
   abortSignal: AbortSignal;
@@ -156,9 +166,11 @@ export interface AgentResult {
  *
  *     // 4. For tool calls, emit TOOL_CALL_START and wait for results
  *     events.emit({ type: EventType.TOOL_CALL_START, ... });
- *     const toolResult = await input.session.waitForToolResult(toolCallId);
+ *     const toolResult = await createClientToolExecutor(input)(args, { toolCallId, abortSignal: input.abortSignal });
  *
- *     // 5. Emit RUN_FINISHED
+ *     // 5. Emit RUN_FINISHED: `runId` is the run's id (`input.runId`). When the run is
+ *     //    traced, put its trace id in `traceId` of RUN_STARTED and RUN_FINISHED (feedback
+ *     //    on the answer is sent with it)
  *     events.emit({ type: EventType.RUN_FINISHED, ... });
  *
  *     return { success: true, conversationHistory: [...] };

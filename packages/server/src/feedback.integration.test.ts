@@ -39,8 +39,21 @@ async function runOnce(socket: Socket): Promise<string> {
   const eventsPromise = collectEventsUntil(socket, EventType.RUN_FINISHED);
   sendRunAgent(socket, { prompt: 'Hello' });
   const events = await eventsPromise;
-  const runFinished = events.find(e => e.type === EventType.RUN_FINISHED) as { runId: string };
-  return runFinished.runId;
+  const runFinished = events.find(e => e.type === EventType.RUN_FINISHED) as { traceId: string };
+  return runFinished.traceId;
+}
+
+/** An agent whose runs are traced: RUN_FINISHED has the trace ID in `traceId`. */
+function createTracedAgent(): Agent {
+  return {
+    getName: () => 'traced',
+    run: async (input, events) => {
+      events.emit({ type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId });
+      events.emit({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: 'm1', delta: 'Hi' });
+      events.emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId, traceId: `trace-for-${input.runId}` });
+      return { success: true, conversationHistory: [] };
+    },
+  };
 }
 
 afterAll(() => {
@@ -62,7 +75,7 @@ describe('Feedback Integration', () => {
 
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -92,7 +105,7 @@ describe('Feedback Integration', () => {
 
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -122,7 +135,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -161,7 +174,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -198,7 +211,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -230,7 +243,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(undefined);
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -264,7 +277,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -292,7 +305,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });
@@ -318,18 +331,52 @@ describe('Feedback Integration', () => {
       server.close();
     });
 
+    test('takes feedback for a run that started and has not finished (the user stopped it)', async () => {
+      const port = 9113;
+
+      let finish = () => {};
+      const slowAgent: Agent = {
+        getName: () => 'slow',
+        run: async (input, events) => {
+          events.emit({ type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId, traceId: `trace-for-${input.runId}` });
+          await new Promise<void>(resolve => { finish = resolve; });
+          return { success: false, error: 'stopped', conversationHistory: [] };
+        },
+      };
+
+      const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
+      const server = new UseAIServer({ port, agents: { slow: slowAgent }, defaultAgent: 'slow', plugins: [feedbackPlugin] });
+      cleanup.trackServer(server);
+
+      const socket = await cleanup.createTestClient(port);
+      const eventsPromise = collectEventsUntil(socket, EventType.RUN_STARTED);
+      sendRunAgent(socket, { prompt: 'Hello' });
+      const started = (await eventsPromise).find(e => e.type === EventType.RUN_STARTED) as { traceId: string };
+
+      socket.emit('message', {
+        type: 'message_feedback',
+        data: { messageId: 'msg-stopped', traceId: started.traceId, feedback: 'downvote' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockScore).toHaveBeenCalledWith({
+        traceId: started.traceId,
+        name: 'user-feedback',
+        value: 0,
+        id: 'msg-stopped-user-feedback',
+      });
+
+      finish();
+      socket.disconnect();
+      server.close();
+    });
+
     test('matches the trace ID the server returned, not the runId the client sent', async () => {
       const port = 9111;
 
-      // With tracing on, RUN_FINISHED carries the Langfuse trace ID instead of the request's runId.
-      const tracedAgent: Agent = {
-        getName: () => 'traced',
-        run: async (input, events) => {
-          events.emit({ type: EventType.RUN_STARTED, threadId: input.session.threadId, runId: input.runId });
-          events.emit({ type: EventType.RUN_FINISHED, threadId: input.session.threadId, runId: `trace-for-${input.runId}` });
-          return { success: true, conversationHistory: [] };
-        },
-      };
+      // With tracing on, an agent emits RUN_FINISHED with the Langfuse trace ID in `traceId`.
+      // `runId` is the request's on every event of the run, and is not a trace ID.
+      const tracedAgent = createTracedAgent();
 
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
@@ -345,8 +392,9 @@ describe('Feedback Integration', () => {
       sendRunAgent(socket, { prompt: 'Hello' });
       const events = await eventsPromise;
       const requestRunId = (events.find(e => e.type === EventType.RUN_STARTED) as { runId: string }).runId;
-      const traceId = (events.find(e => e.type === EventType.RUN_FINISHED) as { runId: string }).runId;
+      const traceId = (events.find(e => e.type === EventType.RUN_FINISHED) as { traceId: string }).traceId;
       expect(traceId).toBe(`trace-for-${requestRunId}`);
+      expect(events.map(e => (e as { runId?: string }).runId)).toEqual([requestRunId, requestRunId, requestRunId]);
 
       socket.emit('message', {
         type: 'message_feedback',
@@ -377,7 +425,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [
           feedbackPlugin,
@@ -424,7 +472,7 @@ describe('Feedback Integration', () => {
   });
 
   describe('RUN_FINISHED Event', () => {
-    test('RUN_FINISHED event includes runId for feedback linking', async () => {
+    test('RUN_FINISHED of a run that is not traced has the run id and no trace id', async () => {
       const port = 9106;
 
       const server = new UseAIServer({
@@ -452,6 +500,7 @@ describe('Feedback Integration', () => {
       expect(runFinishedEvent).toBeDefined();
       expect((runFinishedEvent as { runId?: string }).runId).toBeDefined();
       expect(typeof (runFinishedEvent as { runId?: string }).runId).toBe('string');
+      expect((runFinishedEvent as { traceId?: string }).traceId).toBeUndefined();
 
       socket.disconnect();
       server.close();
@@ -465,7 +514,7 @@ describe('Feedback Integration', () => {
       const feedbackPlugin = new FeedbackPlugin(createMockLangfuseClient());
       const server = new UseAIServer({
         port,
-        agents: { test: createTestAgent() },
+        agents: { test: createTracedAgent() },
         defaultAgent: 'test',
         plugins: [feedbackPlugin],
       });

@@ -9,7 +9,8 @@ import {
 } from '../test/test-utils';
 import { UseAIServer } from './server';
 import { AISDKAgent } from './agents/AISDKAgent';
-import { RunAbortedByUser, RunAbortedByClientDisconnect } from './utils/abortReason';
+import { RunAbortedByUser, RunAbortedByClientDisconnect, RunEnded } from './utils/abortReason';
+import { waitForApproval } from './agents/toolApproval';
 import type { Tool, ToolDefinition } from './types';
 import type { Agent, AgentInput, EventEmitter, AgentResult } from './agents/types';
 import { _createLangfuseSpanProcessor, langfuse } from './instrumentation';
@@ -587,6 +588,48 @@ describe('Abort cause labelling', () => {
     const finished = waitForEventType(socket, EventType.RUN_FINISHED);
     sendToolResult(socket, 'keep-tool', { ok: true });
     await finished;
+
+    socket.disconnect();
+    server.close();
+  });
+});
+
+describe('A run that ended', () => {
+  // The run's signal is what releases everything that waits on the run's behalf.
+  test('releases an approval still pending when the run fails, so a later approval runs nothing', async () => {
+    const port = 9334;
+    let toolRan = false;
+    let runSignal: AbortSignal | undefined;
+    const agent: Agent = {
+      async run(input, events) {
+        runSignal = input.abortSignal;
+        // A destructive tool waits for approval while the run fails (e.g. the model stream breaks).
+        waitForApproval(input.session, 'late-approval', { signal: input.abortSignal })
+          .then(() => { toolRan = true; }, () => {});
+        events.emit({ type: EventType.RUN_STARTED, threadId: input.originalInput.threadId, runId: input.runId, timestamp: Date.now() });
+        events.emit<RunErrorEvent>({ type: EventType.RUN_ERROR, message: ErrorCode.UNKNOWN_ERROR, timestamp: Date.now() });
+        return { success: false, error: 'failed', conversationHistory: [] };
+      },
+      getName() { return 'failing'; },
+    };
+    const server = new UseAIServer({ port, agents: { test: agent }, defaultAgent: 'test' });
+    cleanup.trackServer(server);
+    const socket = await cleanup.createTestClient(port);
+
+    const failed = waitForEventType(socket, EventType.RUN_ERROR);
+    sendRunAgent(socket, { prompt: 'go', tools: [] });
+    await failed;
+    const session = (server as any).clients.get(socket.id);
+    // The server ends the run right after the agent returns; the client can only see RUN_ERROR.
+    const deadline = Date.now() + 3000;
+    while (!runSignal?.aborted && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+
+    expect(runSignal?.reason).toBeInstanceOf(RunEnded);
+    expect(session.pendingToolApprovals.size).toBe(0);
+
+    socket.emit('message', { type: 'tool_approval_response', data: { toolCallId: 'late-approval', approved: true } });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(toolRan).toBe(false);
 
     socket.disconnect();
     server.close();

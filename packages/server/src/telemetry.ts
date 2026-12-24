@@ -1,7 +1,7 @@
-import { trace, context as otelContext, SpanStatusCode, type AttributeValue } from '@opentelemetry/api';
+import { trace, context as otelContext, isSpanContextValid, SpanStatusCode, type AttributeValue } from '@opentelemetry/api';
 import { getPropagatedAttributesFromContext, LangfuseOtelSpanAttributes } from '@langfuse/core';
 import { propagateAttributes } from '@langfuse/tracing';
-import { flushTracing, isTracingEnabled, langfuse, popTraceIdForRun, recordErrorTrace, USE_AI_TRACER_NAME, type ErrorTraceParams } from './instrumentation';
+import { flushTracing, isTracingEnabled, langfuse, recordErrorTrace, USE_AI_TRACER_NAME, type ErrorTraceParams } from './instrumentation';
 
 /**
  * Backend-agnostic telemetry handle for a single agent run.
@@ -12,6 +12,12 @@ export interface RunSpan {
   /** Whether telemetry is active (use for `experimental_telemetry` gating). */
   readonly active: boolean;
 
+  /**
+   * Trace ID of this run's span, which the AI SDK spans started inside `wrap` share (sent in
+   * RUN_STARTED and RUN_FINISHED, so feedback can be linked). Undefined when no tracer records the span.
+   */
+  readonly traceId: string | undefined;
+
   /** Execute `fn` within the parent OTEL context so child spans are grouped. */
   wrap<T>(fn: () => T): T;
 
@@ -21,14 +27,11 @@ export interface RunSpan {
   /** Set the output attribute on the span (shown in Langfuse list view). */
   setOutput(value: unknown): void;
 
-  /** Set OK status, end the OTEL span, and clean up the trace ID. */
+  /** Set OK status and end the OTEL span. */
   end(): void;
 
-  /** Set ERROR status, end the OTEL span, and clean up the trace ID. */
+  /** Set ERROR status and end the OTEL span. */
   endWithError(message: string): void;
-
-  /** Get the trace ID captured by the span processor (for RUN_FINISHED events). */
-  popTraceId(): string | undefined;
 
   /** Fire-and-forget error trace recording (pre-streamText errors). */
   recordError(params: ErrorTraceParams): void;
@@ -52,12 +55,12 @@ export function startRunSpan(config: StartRunSpanConfig): RunSpan {
   if (!langfuse.enabled && !isTracingEnabled()) {
     return {
       active: false,
+      traceId: undefined,
       wrap: <T>(fn: () => T): T => fn(),
       setInput: () => {},
       setOutput: () => {},
-      end: () => { popTraceIdForRun(runId); },
-      endWithError: () => { popTraceIdForRun(runId); },
-      popTraceId: () => popTraceIdForRun(runId),
+      end: () => {},
+      endWithError: () => {},
       recordError: () => {},
     };
   }
@@ -77,9 +80,12 @@ export function startRunSpan(config: StartRunSpanConfig): RunSpan {
     },
   }, runContext);
   const parentOtelContext = trace.setSpan(runContext, parentSpan);
+  // Without a registered tracer provider the span is a no-op one, whose trace ID is all zeros.
+  const spanContext = parentSpan.spanContext();
 
   return {
     active: true,
+    traceId: isSpanContextValid(spanContext) ? spanContext.traceId : undefined,
 
     wrap<T>(fn: () => T): T {
       return otelContext.with(parentOtelContext, fn);
@@ -102,17 +108,11 @@ export function startRunSpan(config: StartRunSpanConfig): RunSpan {
     end() {
       parentSpan.setStatus({ code: SpanStatusCode.OK });
       parentSpan.end();
-      popTraceIdForRun(runId);
     },
 
     endWithError(message: string) {
       parentSpan.setStatus({ code: SpanStatusCode.ERROR, message });
       parentSpan.end();
-      popTraceIdForRun(runId);
-    },
-
-    popTraceId() {
-      return popTraceIdForRun(runId);
     },
 
     recordError(params: ErrorTraceParams) {

@@ -1,7 +1,7 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { ModelMessage, ToolModelMessage } from 'ai';
 import { createHash } from 'crypto';
-import { EventType, ErrorCode, type McpHeadersMap, type UseAIForwardedProps, type ResolveAttachments, type RunFinishedEvent } from '@meetsmore-oss/use-ai-core';
+import { EventType, ErrorCode, type McpHeadersMap, type UseAIForwardedProps, type ResolveAttachments } from '@meetsmore-oss/use-ai-core';
 import { resolveAttachmentParts, countRefParts, dropRemoteUrlParts } from './attachmentResolution';
 import type {
   UseAIServerConfig,
@@ -19,12 +19,12 @@ import type {
 import { logger } from './logger';
 import { recordErrorTrace, startTracing } from './instrumentation';
 import { v4 as uuidv4 } from 'uuid';
-import type { Agent, EventEmitter, AGUIEventExtended } from './agents/types';
+import type { Agent, AgentInput, EventEmitter, AGUIEventExtended } from './agents/types';
 import type { ClientConnection, ClientSession } from './agents/types';
 import type { UseAIServerPlugin, MessageHandler, BeforeRunAuthorizedInput } from './plugins/types';
 import { FeedbackPlugin } from './plugins/FeedbackPlugin';
 import { isRemoteTool, isServerTool } from './utils/toolFilters';
-import { abortRun, RunAbortedByUser, RunAbortedByClientDisconnect } from './utils/abortReason';
+import { abortRun, RunAbortedByUser, RunAbortedByClientDisconnect, RunEnded } from './utils/abortReason';
 import { RemoteMcpToolsProvider, type RemoteToolDefinition } from './mcp';
 import type { ServerToolDefinition } from './tools/types';
 import { findMcpHeadersForUrl } from './mcp/mcpHeaderPatterns';
@@ -313,7 +313,6 @@ export class UseAIServer {
     const session = this.createSession(connection);
     logger.info('Client connected', {
       clientId: session.clientId,
-      threadId: session.threadId,
       ipAddress: session.ipAddress,
     });
 
@@ -349,12 +348,9 @@ export class UseAIServer {
       clientId: `client-${uuidv4()}`,
       ipAddress: connection.ipAddress,
       socket: connection,
-      threadId: uuidv4(),
-      tools: [],
-      state: null,
       pendingToolCalls: new Map(),
       pendingToolApprovals: new Map(),
-      finishedRunIds: new Set(),
+      runTraceIds: new Set(),
     };
 
     this.clients.set(connection.id, session);
@@ -409,10 +405,15 @@ export class UseAIServer {
         });
       }
       // The raw message may expose internal details (hostnames, stack info); it is logged above.
+      // Only the error of a `run_agent` message names a run. The client hands an event
+      // without a run id to nobody, so this does not end a run in flight there. An error
+      // that leaves a run unable to go on must end that run here on the server, which then
+      // ends as a RUN_ERROR that carries its run id.
       this.sendEvent(session.socket, {
         type: EventType.RUN_ERROR,
         message: ErrorCode.UNKNOWN_ERROR,
         timestamp: Date.now(),
+        ...(message.type === 'run_agent' ? { runId: (message as RunAgentMessage).data?.runId } : {}),
       });
     }
   }
@@ -456,11 +457,18 @@ export class UseAIServer {
       await this.runAgent(session, message, abortController);
     } finally {
       runs.delete(abortController);
+      // However the run ended, nothing waits for it any longer: a tool call or approval still
+      // pending on its signal is released here, so a late answer cannot run a tool.
+      abortRun(abortController, new RunEnded());
     }
   }
 
   private async runAgent(session: ClientSession, message: RunAgentMessage, abortController: AbortController) {
     const { threadId, runId, messages, tools, state, context, forwardedProps: rawForwardedProps } = message.data;
+    // Every event of this run carries its runId, whoever emits it (this method, a plugin's
+    // abort, the agent). A connection can have a run that was just aborted and the next one
+    // at the same time, and the client tells their events apart by it.
+    const sendRunEvent = (event: object) => this.sendEvent(session.socket, { ...event, runId });
 
     // Extract use-ai extensions from forwardedProps (AG-UI extension point)
     const forwardedProps = rawForwardedProps as UseAIForwardedProps | undefined;
@@ -488,7 +496,7 @@ export class UseAIServer {
           ipAddress: session.ipAddress,
           metadata: { ...forwardedProps?.telemetryMetadata, requestedAgent, availableAgents },
         });
-        this.sendEvent(session.socket, {
+        sendRunEvent({
           type: EventType.RUN_ERROR,
           message: `Agent "${requestedAgent}" not found. Available agents: ${availableAgents.join(', ')}`,
           timestamp: Date.now(),
@@ -496,10 +504,6 @@ export class UseAIServer {
         return;
       }
     }
-
-    // Update session
-    session.threadId = threadId;
-    session.currentRunId = runId;
 
     // beforeRunAuthorized hooks run before any external call, so a rejected run cannot
     // trigger MCP tools/list or attachment resolution.
@@ -514,8 +518,7 @@ export class UseAIServer {
       if (plugin.beforeRunAuthorized) {
         const result = await plugin.beforeRunAuthorized(beforeRunAuthorizedInput);
         if (result?.abort) {
-          session.currentRunId = undefined;
-          this.sendEvent(session.socket, {
+          sendRunEvent({
             type: EventType.RUN_ERROR,
             message: result.message,
             timestamp: Date.now(),
@@ -527,15 +530,15 @@ export class UseAIServer {
     // A disconnect or abort_run may arrive while a hook awaits (e.g. an identity provider call).
     if (abortController.signal.aborted) {
       logger.info('Run cancelled before start', { clientId: session.clientId, runId });
-      // The client resets its run state on RUN_ERROR(ABORTED) after sending abort_run, and takes
-      // the turn's start position from RUN_STARTED. The agent has not run yet, so send it here.
-      this.sendEvent(session.socket, {
+      // A run is announced and ended also when it never started. The client that sent
+      // abort_run has given the run up by then, and drops both events.
+      sendRunEvent({
         type: EventType.RUN_STARTED,
         threadId,
         runId,
         timestamp: Date.now(),
       });
-      this.sendEvent(session.socket, {
+      sendRunEvent({
         type: EventType.RUN_ERROR,
         message: ErrorCode.ABORTED,
         timestamp: Date.now(),
@@ -557,18 +560,16 @@ export class UseAIServer {
     }
 
     // Merge: client tools + MCP tools + server tools
-    session.tools = [...clientTools, ...mcpTools, ...this.serverTools];
+    const runTools: ToolDefinition[] = [...clientTools, ...mcpTools, ...this.serverTools];
 
     if (mcpTools.length > 0 || this.serverTools.length > 0) {
       logger.debug('Merged tools', {
         clientTools: clientTools.length,
         mcpTools: mcpTools.length,
         serverTools: this.serverTools.length,
-        total: session.tools.length,
+        total: runTools.length,
       });
     }
-
-    session.state = state;
 
     // Types for AG-UI content blocks
     type TextBlock = { type: 'text'; text: string };
@@ -873,19 +874,23 @@ export class UseAIServer {
     // Create event emitter that forwards all events to client
     const eventEmitter: EventEmitter = {
       emit: <T extends AGUIEventExtended>(event: T) => {
-        if (event.type === EventType.RUN_FINISHED) {
-          session.finishedRunIds?.add((event as RunFinishedEvent).runId);
+        if (event.type === EventType.RUN_STARTED || event.type === EventType.RUN_FINISHED) {
+          // The trace of a run of this connection may get feedback, from the start of the
+          // run: the user can stop it and rate what it had answered.
+          const { traceId } = event as { traceId?: string };
+          if (traceId) session.runTraceIds?.add(traceId);
         }
-        this.sendEvent(session.socket, event);
+        sendRunEvent(event);
       },
     };
 
     // Build agent input
-    const agentInput = {
+    const agentInput: AgentInput = {
       session,
       runId,
+      threadId,
       messages: incomingMessages,
-      tools: session.tools,
+      tools: runTools,
       state,
       systemPrompt,
       originalInput: message.data,
@@ -898,7 +903,7 @@ export class UseAIServer {
       if (plugin.beforeRunAgent) {
         const result = await plugin.beforeRunAgent(agentInput);
         if (result?.abort) {
-          this.sendEvent(session.socket, {
+          sendRunEvent({
             type: EventType.RUN_ERROR,
             message: result.message,
             timestamp: Date.now(),
@@ -920,50 +925,41 @@ export class UseAIServer {
   private handleToolResult(session: ClientSession, message: ToolResultMessage) {
     const { toolCallId, content, forwardedProps } = message.data;
 
-    // Extract use-ai extensions from forwardedProps
+    // The wait names its run. Without one (the run ended, or never made this call) the result
+    // is late, and the page it describes is not the page of any run in flight.
+    const pending = session.pendingToolCalls.get(toolCallId);
+    if (!pending) return;
+    const { run } = pending;
+
+    // The page's tools and state after the tool ran (e.g. after navigation to a new page)
     const tools = forwardedProps?.tools;
-    const state = forwardedProps?.state;
-
-    // Update session tools if client sent updated tools
-    // This allows mid-run tool updates (e.g., after navigation to a new page)
     if (tools && tools.length > 0) {
-      // Client only knows about client tools, so forwardedProps.tools never includes
-      // MCP (remote) tools or server tools. Preserve both when merging.
-      const existingRemoteTools = session.tools.filter(isRemoteTool);
-      const existingServerTools = session.tools.filter(isServerTool);
-
       const updatedClientTools = tools.map(t => ({
         ...t,
         parameters: t.parameters || { type: 'object', properties: {}, required: [] },
       })) as ToolDefinition[];
-
-      session.tools = [...updatedClientTools, ...existingRemoteTools, ...existingServerTools];
+      // The client only knows its own tools: the run keeps its MCP (remote) and server tools.
+      const keptTools = run.tools.filter(t => isRemoteTool(t) || isServerTool(t));
+      run.tools = [...updatedClientTools, ...keptTools];
 
       logger.debug('Tools updated mid-run', {
         clientId: session.clientId,
-        toolCount: session.tools.length,
+        toolCount: run.tools.length,
         clientToolCount: updatedClientTools.length,
-        mcpToolCount: existingRemoteTools.length,
-        serverToolCount: existingServerTools.length,
-        toolNames: session.tools.map(t => t.name),
+        toolNames: run.tools.map(t => t.name),
       });
     }
 
-    // Update session state if client sent updated state
-    // This allows mid-run state updates (e.g., after navigation to a new page)
+    const state = forwardedProps?.state;
     if (state !== undefined) {
-      session.state = state;
+      run.state = state;
       logger.debug('State updated mid-run', {
         clientId: session.clientId,
       });
     }
 
-    const resolver = session.pendingToolCalls.get(toolCallId);
-
-    if (resolver) {
-      resolver(content);
-      session.pendingToolCalls.delete(toolCallId);
-    }
+    session.pendingToolCalls.delete(toolCallId);
+    pending.resolve(content);
   }
 
   private handleToolApprovalResponse(session: ClientSession, message: ToolApprovalResponseMessage) {
@@ -1001,8 +997,6 @@ export class UseAIServer {
     for (const [controller, inFlightRunId] of this.inFlightRuns.get(session) ?? []) {
       if (inFlightRunId === runId) abortRun(controller, new RunAbortedByUser());
     }
-    if (session.currentRunId === runId) session.currentRunId = undefined;
-
     logger.info('Run aborted', { clientId: session.clientId, runId });
   }
 

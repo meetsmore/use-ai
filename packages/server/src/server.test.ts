@@ -2,6 +2,7 @@ import { describe, expect, test, afterAll, mock } from 'bun:test';
 import { EventType, ErrorCode } from './types';
 import type { Tool, ToolDefinition } from './types';
 import type { RemoteToolDefinition } from './mcp';
+import type { PendingToolCall } from './agents/types';
 import {
   waitForEventType,
   collectEventsUntil,
@@ -404,8 +405,7 @@ describe.each(RUNTIMES)('State Management [%s runtime]', (runtime) => {
 
 describe('handleToolResult - MCP tool preservation', () => {
   test('updating client tools mid-run should preserve MCP (remote) tools', () => {
-    // Bug: handleToolResult replaced session.tools with only client tools from
-    // forwardedProps, dropping MCP tools. Fix: merge client tools with existing MCP tools.
+    // forwardedProps.tools has only client tools: the run's MCP tools must stay.
 
     const mockModel = createSequentialMockModel([{ text: 'OK' }]);
     const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model: mockModel }) } });
@@ -439,18 +439,15 @@ describe('handleToolResult - MCP tool preservation', () => {
       parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
     };
 
-    // Create a mock session with both client and MCP tools
+    // A run with both client and MCP tools, waiting for a client tool call
+    const run = { tools: [clientToolA, mcpTool] as ToolDefinition[], state: null as unknown };
+    let resolvedContent: string | undefined;
     const session = {
       clientId: 'test-client',
-      tools: [clientToolA, mcpTool] as ToolDefinition[],
-      pendingToolCalls: new Map<string, (content: string) => void>(),
+      pendingToolCalls: new Map<string, PendingToolCall>([
+        ['tool-call-1', { run, resolve: (content: string) => { resolvedContent = content; } }],
+      ]),
     };
-
-    // Add a pending resolver so handleToolResult can resolve it
-    let resolvedContent: string | undefined;
-    session.pendingToolCalls.set('tool-call-1', (content: string) => {
-      resolvedContent = content;
-    });
 
     // Simulate handleToolResult with client sending updated tools (without MCP tools)
     const message = {
@@ -474,18 +471,18 @@ describe('handleToolResult - MCP tool preservation', () => {
     expect(resolvedContent).toBe(JSON.stringify({ success: true }));
 
     // Verify MCP tools are preserved alongside updated client tools
-    expect(session.tools.length).toBe(3);
-    const toolNames = session.tools.map(t => t.name).sort();
+    expect(run.tools.length).toBe(3);
+    const toolNames = run.tools.map(t => t.name).sort();
     expect(toolNames).toEqual(['add_todo', 'mcp_search', 'navigate']);
 
     // Verify the MCP tool still has its _remote property
-    const mcpToolInSession = session.tools.find(t => t.name === 'mcp_search');
+    const mcpToolInSession = run.tools.find(t => t.name === 'mcp_search');
     expect(mcpToolInSession).toBeDefined();
     expect((mcpToolInSession as RemoteToolDefinition)._remote).toBeDefined();
     expect((mcpToolInSession as RemoteToolDefinition)._remote.originalName).toBe('search');
   });
 
-  test('handleToolResult without forwardedProps.tools should not modify session.tools', () => {
+  test("handleToolResult without forwardedProps.tools should not modify the run's tools", () => {
     const mockModel = createSequentialMockModel([{ text: 'OK' }]);
     const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model: mockModel }) } });
     const server = new UseAIServer({
@@ -512,13 +509,11 @@ describe('handleToolResult - MCP tool preservation', () => {
       parameters: { type: 'object', properties: { page: { type: 'string' } }, required: ['page'] },
     };
 
+    const run = { tools: [clientTool, mcpTool] as ToolDefinition[], state: null as unknown };
     const session = {
       clientId: 'test-client',
-      tools: [clientTool, mcpTool] as ToolDefinition[],
-      pendingToolCalls: new Map<string, (content: string) => void>(),
+      pendingToolCalls: new Map<string, PendingToolCall>([['tool-call-2', { run, resolve: () => {} }]]),
     };
-
-    session.pendingToolCalls.set('tool-call-2', () => {});
 
     // No forwardedProps.tools
     const message = {
@@ -535,8 +530,8 @@ describe('handleToolResult - MCP tool preservation', () => {
     (server as any).handleToolResult(session, message);
 
     // Tools should be unchanged
-    expect(session.tools.length).toBe(2);
-    expect(session.tools.map(t => t.name).sort()).toEqual(['mcp_search', 'navigate']);
+    expect(run.tools.length).toBe(2);
+    expect(run.tools.map(t => t.name).sort()).toEqual(['mcp_search', 'navigate']);
   });
 });
 

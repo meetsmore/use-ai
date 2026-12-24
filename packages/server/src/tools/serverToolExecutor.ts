@@ -1,5 +1,5 @@
 import type { ZodIssue } from 'zod';
-import type { ClientSession, EventEmitter } from '../agents/types';
+import type { AgentInput, EventEmitter } from '../agents/types';
 import type { ToolApprovalRequestEvent } from '../types';
 import { TOOL_APPROVAL_REQUEST } from '../types';
 import type { ServerToolDefinition, ServerToolContext } from './types';
@@ -29,15 +29,16 @@ function formatZodIssues(issues: ZodIssue[]): string {
  * server tools execute directly in-process.
  *
  * @param serverTool - The server tool definition with execute function
- * @param session - The client session (for context)
+ * @param run - The run the tool is called in (its session, run id and current state)
  * @param events - Event emitter for sending approval requests to client
  * @returns An async function compatible with the ToolExecutor signature
  */
 export function createServerToolExecutor(
   serverTool: ServerToolDefinition,
-  session: ClientSession,
+  run: Pick<AgentInput, 'session' | 'runId' | 'state'>,
   events: EventEmitter
 ): ToolExecutor {
+  const { session } = run;
   return async (rawArgs, { toolCallId, argsEdited, abortSignal }): Promise<ToolResult> => {
     // The AI SDK passes tool input through without checking it against the schema,
     // so the tool's own Zod schema is the only check before execute runs.
@@ -67,8 +68,8 @@ export function createServerToolExecutor(
 
     const context: ServerToolContext = {
       session,
-      state: session.state,
-      runId: session.currentRunId || '',
+      state: run.state,
+      runId: run.runId,
       toolCallId,
       abortSignal,
       requestApproval: async ({ message, metadata }) => {

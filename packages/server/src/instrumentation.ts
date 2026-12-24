@@ -6,9 +6,6 @@ import { logger } from './logger.js';
 /** OTel tracer name for spans created by use-ai (e.g. `use-ai.agent.run`). */
 export const USE_AI_TRACER_NAME = 'use-ai';
 
-// Store trace IDs by runId for feedback linking
-const traceIdByRunId = new Map<string, string>();
-
 /**
  * OpenTelemetry SpanProcessor interface.
  * Matches the @opentelemetry/sdk-trace-base SpanProcessor interface
@@ -30,25 +27,6 @@ export interface LangfuseApi {
   enabled: boolean;
   /** Langfuse SDK client for score operations */
   client?: LangfuseClient;
-}
-
-/**
- * Store a trace ID for a given runId (called by span processor).
- */
-export function pushTraceIdForRun(runId: string, traceId: string): void {
-  traceIdByRunId.set(runId, traceId);
-}
-
-/**
- * Get and remove the trace ID for a given runId.
- * Removes from state since it should only be needed once (client stores it with the message).
- */
-export function popTraceIdForRun(runId: string): string | undefined {
-  const traceId = traceIdByRunId.get(runId);
-  if (traceId) {
-    traceIdByRunId.delete(runId);
-  }
-  return traceId;
 }
 
 /**
@@ -145,7 +123,7 @@ export function startTracing(customProcessors: SpanProcessor[] = []): void {
   try {
     const { NodeSDK } = require('@opentelemetry/sdk-node');
 
-    const spanProcessors: SpanProcessor[] = [_createTraceIdCaptureProcessor()];
+    const spanProcessors: SpanProcessor[] = [];
 
     let langfuseSpanProcessor: SpanProcessor | undefined;
 
@@ -172,26 +150,6 @@ export function startTracing(customProcessors: SpanProcessor[] = []): void {
       error: error instanceof Error ? error.message : 'Unknown error',
     });
   }
-}
-
-/**
- * Creates the span processor that captures trace IDs from use-ai and AI SDK spans for feedback linking.
- * It keys them by `ai.telemetry.metadata.runId`, which the server always sets to the real run id
- * (client telemetry metadata cannot replace it), so `popTraceIdForRun` removes every entry at run end.
- * Only exported for testing purposes.
- */
-export function _createTraceIdCaptureProcessor(): SpanProcessor {
-  return {
-    onStart(span) {
-      const runId = span.attributes?.['ai.telemetry.metadata.runId'] as string | undefined;
-      if (runId) {
-        pushTraceIdForRun(runId, span.spanContext().traceId);
-      }
-    },
-    onEnd() { /** `popTraceIdForRun` is called in AISDKAgent when RUN_FINISHED is called. */ },
-    shutdown() { return Promise.resolve(); },
-    forceFlush() { return Promise.resolve(); },
-  };
 }
 
 /**

@@ -226,6 +226,7 @@ export type {
   // AG-UI event types
   RunStartedEvent,
   RunFinishedEvent,
+  RunTraceExtensions,
   RunErrorEvent,
   StepStartedEvent,
   StepFinishedEvent,

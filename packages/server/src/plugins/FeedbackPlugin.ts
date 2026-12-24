@@ -70,7 +70,7 @@ export class FeedbackPlugin implements UseAIServerPlugin {
    * Handles incoming feedback from a client.
    *
    * Message handlers run before any auth hook, so feedback is accepted only for a trace
-   * that a run on the same connection returned in RUN_FINISHED. That run passed the
+   * that a run on the same connection returned in RUN_STARTED or RUN_FINISHED. That run passed the
    * consumer's `beforeRunAuthorized` and `beforeRunAgent` hooks. Feedback for an answer
    * from an earlier connection (after a reload or reconnect) or from another tab is dropped.
    */
@@ -83,7 +83,7 @@ export class FeedbackPlugin implements UseAIServerPlugin {
     const feedbackMessage = message as FeedbackMessage;
     const { messageId, traceId, feedback } = feedbackMessage.data;
 
-    if (!session.finishedRunIds?.has(traceId)) {
+    if (!session.runTraceIds?.has(traceId)) {
       logger.debug('[FeedbackPlugin] Ignoring feedback - trace not returned on this connection', {
         clientId: session.clientId,
         messageId,

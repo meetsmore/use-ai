@@ -160,7 +160,6 @@ describe('Plugin Architecture', () => {
 
     expect(receivedSession).not.toBeNull();
     expect(receivedSession!.clientId).toBeDefined();
-    expect(receivedSession!.threadId).toBeDefined();
 
     socket.disconnect();
     sessionServer.close();
