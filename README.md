@@ -618,7 +618,7 @@ const deleteTodo = defineTool(
   {
     annotations: {
       destructiveHint: true,
-      title: 'Deleting Todo'  // Optional: shown in approval dialog
+      title: 'Delete todo'  // Optional: shown in the approval dialog and the tool call row
     }
   }
 );
