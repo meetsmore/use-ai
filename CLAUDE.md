@@ -23,14 +23,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 bun install
 export ANTHROPIC_API_KEY=...
 
-# Development (server must run first)
-bun run start:server           # Port 8081
-bun run dev                    # Port 3000
+# Development
+bun run dev                    # Example app (3000), server (8081), example MCP server (3002)
 
 # Building
 bun run build                  # All packages
-bun run build:client           # Client only
-bun run build:server           # Server only
 
 # Testing
 bun run test                   # Unit tests
@@ -66,8 +63,8 @@ The client reaches the server through a `UseAITransport`. `SocketIOTransport` is
 ### Data Flow
 
 ```
-1. Client registers tools → Server stores definitions
-2. User sends prompt + component state → Server forwards to Claude API
+1. Components register tools with the provider
+2. User sends prompt + tools + component state → Server forwards to Claude API
 3. Claude returns tool_use blocks → Server sends tool_call to client
 4. Client executes tool + waits for re-render → Sends tool_response back
 5. Server sends results to Claude → Claude generates final response
@@ -126,7 +123,7 @@ useAI({
 **Client → Server messages:**
 - `run_agent`: User prompt with tools, state, conversation history (chat)
 - `tool_result`: Tool execution result
-- `abort_run`: Cancel current run
+- `abort_run`: Cancel current run. The client has given the run up by then, and drops what the server still sends for it
 
 **Server → Client events:**
 - `TEXT_MESSAGE_*`: Streaming text responses
@@ -134,6 +131,8 @@ useAI({
 - `RUN_*`: Lifecycle events (started, finished, error)
 - `STATE_SNAPSHOT`: Current app state
 - `MESSAGES_SNAPSHOT`: Conversation history
+
+Every event of a run carries `runId` (the server adds it), and the client drops the events of a run that is not the one in flight. `RUN_STARTED` and `RUN_FINISHED` carry `traceId` when the run is traced.
 
 ### Plugin Architecture
 
@@ -161,22 +160,25 @@ const server = new UseAIServer({
 
 ### Chat History
 
-Chat history is persisted to localStorage by default.
+Chat history is saved to localStorage by default (the 20 most recent chats). A custom store implements `ChatRepository` (`packages/client/src/providers/chatRepository/types.ts`).
 
-**Features:**
-- Auto-save messages
-- Auto-generate titles from first user message
-- Built-in chat management UI
-- Storage limit: 20 most recent chats
+**Read `docs/chat-lifecycle.md` before changing chat or run handling, and keep it up to date with the change.** It has what is guaranteed, and which object owns what. In short:
 
-**Custom Storage:** Implement `ChatRepository` interface (see `packages/client/src/providers/chatRepository/types.ts`).
+- Everything with a lifetime has one owner and ends with it. The objects are in `packages/client/src/providers/chat/` and `providers/connection/`, use no React, and each has tests that do not mount the provider.
+- While a chat is open, the chat in memory is the source of truth. A change is shown first and saved in the background; a failed save sets `chat.saveStatus` to `'error'`.
+- A message sent while `chat.status` is not `'ready'`, or while another chat is being opened, is rejected (`isMessageNotAdded`). It does not wait.
+- `stopRun()` ends the run on the page at once and tells the server with `abort_run`. Nothing waits for the server.
+- Every function of `chat` that reaches the app comes from `RepositoryScope.functions`, where one gate rejects it once the scope is closed. A new function goes into that object and needs no check of its own.
 
-**Programmatic Access:**
 ```typescript
-const { currentChatId, createNewChat, loadChat, deleteChat, listChats, clearCurrentChat } = useAIContext();
+const { chat } = useAIContext();
+// chat.currentId, chat.status, chat.initError, chat.saveStatus,
+// chat.create(), chat.load(), chat.delete(), chat.list(), chat.clear(), chat.sendMessage(), chat.retrySave()
 ```
 
 ### Custom UI
+
+The `Composer` and `EmptyState` slots get `connected` (the connection only) and `chatAcceptsMessages` (a chat is open and none is being opened); the built-in ones disable input on either.
 
 Replace default chat UI:
 ```typescript
@@ -192,7 +194,7 @@ Optional Langfuse integration tracks Claude API calls, token usage, tool calls, 
 ## Security
 
 - **Rate limiting**: Not in the library. Per-user limits belong in a plugin (`beforeRunAuthorized` can abort the run). Unauthenticated traffic: an edge rate rule (AWS WAF rate-based rule, ingress limit). `maxSteps` bounds one run. `X-Forwarded-For` is not read.
-- **Origin check**: Optional. `allowedOrigins: string[]` on `UseAIServer` refuses a Socket.IO handshake or WebSocket upgrade with HTTP 403 when the `Origin` header is missing or not in the list. Both transports and both runtimes. Default: no check. A non-browser client can forge `Origin`, so this does not replace auth.
+- **Origin check**: Optional. `allowedOrigins: string[]` on `UseAIServer` refuses a Socket.IO handshake or WebSocket upgrade with HTTP 403 when the `Origin` header is not in the list, or is missing on a request that is not same-origin. Both transports and both runtimes. Default: no check. A non-browser client can forge `Origin`, so this does not replace auth.
 - **Client-only scope**: AI can only see/manipulate what's on the page
 - **No backend API access**: V1 intentionally limits security risks
 - **destructiveHint**: Tools with `annotations: { destructiveHint: true }` require explicit user approval via UI before execution
@@ -201,9 +203,8 @@ Following [Simon Willison's "Lethal Trifecta"](https://simonwillison.net/2025/Ju
 
 ## Testing Strategy
 
-- **Unit tests**: Alongside source files, run with `bun test`
-- **E2E tests**: Located in `apps/example/test/`, use Playwright with real Claude API calls
-- **Langfuse integration tests**: Use Testcontainers (~3-4 min runtime), run with `bun run test:e2e:langfuse`
+- **Unit tests**: Alongside source files, run with `bun run test`
+- **E2E tests**: Located in `apps/example/test/`, use Playwright with real Claude API calls. CI does not run them
 
 E2E tests are preferred for AI features to catch edge cases with real API interactions.
 
@@ -220,7 +221,7 @@ E2E tests are preferred for AI features to catch edge cases with real API intera
 2. Implement client-side changes first
 3. Update server if needed (rare)
 4. Add tests
-5. Build packages: `bun run build:client` and/or `bun run build:server`
+5. Build packages: `bun run build`
 6. Verify in example app
 
 ### Debugging Socket.IO Issues
@@ -239,7 +240,7 @@ E2E tests are preferred for AI features to catch edge cases with real API intera
 ## Implementation Details
 
 ### Connection Management
-- Socket.IO client per `useAI` hook
+- One connection per `serverUrl`, held by the provider and shared by every `useAI` hook
 - Automatic reconnection with exponential backoff
 - Provider monitors connection status
 
@@ -277,8 +278,7 @@ Server designed for Kubernetes deployment:
 
 ## Known Limitations (V1)
 
-- Conversation history is session-based (lost on disconnect)
+- The server keeps no conversation history: the client sends it with each run
 - No authentication/authorization built-in
 - No built-in rate limiting (use plugins and an edge rule)
-- No backend tool execution support
 - Clustering requires sticky sessions or Redis adapter
