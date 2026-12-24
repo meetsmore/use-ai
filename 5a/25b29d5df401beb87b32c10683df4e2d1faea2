@@ -1,0 +1,19 @@
+README.md
+  s_4507b6a00f4968::t_ba72c31c9bc3a0 1418-1419,1424,1430
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5a25b29d5df401beb87b32c10683df4e2d1faea2",
+  "prompts": {},
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "unknown"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
