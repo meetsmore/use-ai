@@ -1,0 +1,25 @@
+packages/server/src/agents/AISDKAgent.applicationState.test.ts
+  s_4507b6a00f4968::t_ab971f8b9ceffe 1-440
+packages/server/src/agents/AISDKAgent.test.ts
+  s_4507b6a00f4968::t_2541c16191de96 1184,1244-1245,1253-1258,1382-1386,1388-1389
+packages/server/src/agents/AISDKAgent.ts
+  s_4507b6a00f4968::t_22db6d15137d80 42,87-92,134-135,358-360,492-493,576,598-610,726-727,750-756,812-833,835
+packages/server/src/agents/applicationState.ts
+  s_4507b6a00f4968::t_95f16a9fc9623d 1-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3ef5af33cd032897560b013a3d9aee0e7046ef2",
+  "prompts": {},
+  "sessions": {
+    "s_4507b6a00f4968": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "de11364b-d990-490d-b20e-8ec9a4c357e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
