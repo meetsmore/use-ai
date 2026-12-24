@@ -376,21 +376,17 @@ describe('application state in the requests of AISDKAgent', () => {
     expect(result.success).toBe(true);
   });
 
-  test('a request that is refused without earlier states in it fails the run', async () => {
-    const { agent, requests } = createAgent([['call-1'], { status: 400 }, { status: 400 }]);
-
-    const result = await run(agent, createSession(page('home')), [user('a')], { onToolCall: states({ 'call-1': page('list') }) });
-
-    expect(result.success).toBe(false);
-    expect(requests).toHaveLength(3);
-  });
-
-  test('a run after an error that says nothing about the request repeats the states where they were', async () => {
-    const { agent, requests } = createAgent([['call-1'], { status: 529 }, 'done']);
+  // In both cases the states are not the reason, so the next run must not change what was sent.
+  test.each([
+    { name: 'a request that is refused with and without the earlier states', errors: [{ status: 400 }, { status: 400 }] },
+    { name: 'an error from an overloaded provider', errors: [{ status: 529 }] },
+  ])('after $name, the next run repeats the states where they were', async ({ errors }) => {
+    const { agent, requests } = createAgent([['call-1'], ...errors, 'done']);
     const session = createSession(page('home'));
 
     const failed = await run(agent, session, [user('a')], { onToolCall: states({ 'call-1': page('list') }) });
     expect(failed.success).toBe(false);
+    expect(requests).toHaveLength(1 + errors.length);
     await run(agent, session, [
       user('a'),
       { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'openPage', input: {} }] },
@@ -398,7 +394,7 @@ describe('application state in the requests of AISDKAgent', () => {
       user('again'),
     ]);
 
-    expect(outline(requests[2])).toEqual([
+    expect(outline(requests.at(-1)!)).toEqual([
       'system:<home>', 'user:a', 'assistant:call-1', 'tool:call-1', 'user:<list>', 'user:again',
     ]);
   });

@@ -764,6 +764,8 @@ export class AISDKAgent implements Agent {
     events: EventEmitter,
     span: ReturnType<typeof startRunSpan>,
   ): Promise<void> {
+    /** The application states that the current step leaves out, because the provider refused a request with them */
+    let leftOutStates: SentStates | undefined;
     for (let stepIteration = 0; stepIteration <= ctx.resolved.maxSteps; stepIteration++) {
       const isGracefulSummaryStep = stepIteration === ctx.resolved.maxSteps;
       if (isGracefulSummaryStep && !ctx.lastStepHadToolCalls) break;
@@ -853,15 +855,25 @@ export class AISDKAgent implements Agent {
           this.processStreamChunk(chunk, ctx, stepCtx, events);
         }
       } catch (error) {
-        // The provider refused the request. The earlier application states can be the reason (they may not fit
-        // the context window), so do the step again without them.
+        if (leftOutStates) {
+          // They were not the reason. Put them back, so that the next run does not change what was sent.
+          Object.assign(ctx.sentStates, leftOutStates);
+          throw error;
+        }
         if (!isRequestRefused(error) || ctx.sentStates.updates.length === 0) throw error;
-        logger.warn('Request refused, sending it again without the earlier application states', { stepIteration });
+        // The earlier application states can be the reason: they may not fit the context window. Do the step
+        // again without them.
+        logger.warn('Request refused, sending it again without the earlier application states', {
+          stepIteration,
+          error: classifyApiError(error).errorMessage,
+        });
+        leftOutStates = { ...ctx.sentStates };
         startOver(ctx.sentStates, ctx.session.state);
         ctx.truncationFallbackPending = isTruncationFallbackStep;
         stepIteration--;
         continue;
       }
+      leftOutStates = undefined;
 
       // Check if stream was aborted BEFORE emitting STEP_FINISHED.
       // When abort lands mid-tool-call, the fullStream loop exits cleanly via
