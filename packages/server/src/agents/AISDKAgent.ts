@@ -40,6 +40,7 @@ import type {
 } from '../types';
 import { logger } from '../logger';
 import { applyCacheBreakpoints, type CacheBreakpointFn } from './anthropicCache';
+import { buildStepMessages, createSentStates, type SentStates } from './applicationState';
 import { getToolAnnotations } from '../utils';
 import { toolNeedsApproval, createApprovalWrapper, type ToolExecutor } from './toolApproval';
 
@@ -126,6 +127,8 @@ interface RunContext {
   readonly originalInput: AgentInput['originalInput'];
   readonly mcpHeaders: AgentInput['mcpHeaders'];
   readonly staticSystemMessages: SystemModelMessage[] | undefined;
+  /** The application states sent in this thread, so that each request repeats them where they were */
+  readonly sentStates: SentStates;
   /** Effective config for this run (from hooks.loadConfig, defaults applied) */
   readonly resolved: ResolvedRunConfig;
   /** Abort signal of this run (runs can overlap on one session) */
@@ -350,6 +353,9 @@ export interface AISDKAgentConfig {
    * true to add a cache breakpoint after that message. System prompt is
    * included as role: 'system' at index 0 when present.
    *
+   * The application state is a role: 'system' message after the system prompt. A
+   * state that changed later is a role: 'user' message in the history.
+   *
    * @see https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
    *
    * @example
@@ -488,6 +494,8 @@ export class AISDKAgent implements Agent {
   private annotation?: string;
   private toolFilter?: (tool: ToolDefinition) => boolean;
   private cacheBreakpoint?: CacheBreakpointFn;
+  /** The application states sent on each connection, for the thread of its last run */
+  private sentStates = new WeakMap<ClientSession, SentStates>();
   private loadConfig: () => AISDKRunConfig | Promise<AISDKRunConfig>;
 
   constructor(config: AISDKAgentConfig) {
@@ -571,6 +579,7 @@ export class AISDKAgent implements Agent {
       originalInput,
       mcpHeaders,
       staticSystemMessages,
+      sentStates: this.getSentStates(session, originalInput.threadId),
       abortSignal: input.abortSignal,
       resolved: {
         model: runConfig.model,
@@ -591,6 +600,19 @@ export class AISDKAgent implements Agent {
       truncationFallbackPending: false,
       pendingTextMessageId: null,
     };
+  }
+
+  /**
+   * The states already sent in this thread, or new ones for a new connection or another thread.
+   * Takes the run's own threadId: an overlapping run can change `session.threadId`.
+   */
+  private getSentStates(session: ClientSession, threadId: string): SentStates {
+    let sentStates = this.sentStates.get(session);
+    if (sentStates?.threadId !== threadId) {
+      sentStates = createSentStates(threadId, session.state);
+      this.sentStates.set(session, sentStates);
+    }
+    return sentStates;
   }
 
   /**
@@ -758,15 +780,13 @@ export class AISDKAgent implements Agent {
         stepFinishReason: undefined,
       };
 
-      // Build dynamic state message from current session state (refreshed each step)
-      const stateMessage = this.buildStateMessage(ctx.session.state);
-
-      // Assemble messages: static system messages + dynamic state + conversation
-      const messagesForStep: ModelMessage[] = [
-        ...(ctx.staticSystemMessages || []),
-        ...(stateMessage ? [stateMessage] : []),
-        ...ctx.currentMessages,
-      ];
+      // Assemble messages: static system messages + conversation, with the current session state (refreshed each step)
+      const messagesForStep = buildStepMessages(
+        ctx.sentStates,
+        ctx.staticSystemMessages ?? [],
+        ctx.currentMessages,
+        ctx.session.state,
+      );
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const stepConfig = {
@@ -1544,21 +1564,6 @@ export class AISDKAgent implements Agent {
     }
 
     return messages.length > 0 ? messages : undefined;
-  }
-
-  /**
-   * Builds a dynamic state system message from the current session state.
-   * This is rebuilt each step to reflect state changes from tool executions (e.g., navigation).
-   *
-   * @param state - Current application state from session
-   * @returns A SystemModelMessage with the state, or undefined if no state
-   */
-  private buildStateMessage(state: unknown): SystemModelMessage | undefined {
-    if (!state) return undefined;
-    return {
-      role: 'system',
-      content: `Current application state:\n\n${JSON.stringify(state, null, 2)}`,
-    };
   }
 
   /**

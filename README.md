@@ -55,6 +55,7 @@ A React client/framework for easily enabling AI to control your users frontend.
     - ['Batteries included' server](#batteries-included-server)
     - [`UseAIServer`](#useaiserver)
     - [External MCPs](#external-mcps)
+    - [Prompt Caching](#prompt-caching)
     - [Rate Limiting](#rate-limiting)
     - [Langfuse](#langfuse)
     - [Feedback](#feedback)
@@ -394,6 +395,8 @@ When you call `useAI`, you can provide a prompt that is used to tell the LLM the
 ```
 
 If `tools` or `prompt` change, they will cause `useAI` to be re-rendered, so the LLM will always have the latest state whenever you invoke it.
+
+When the state changes during a chat, the server adds the new state to the conversation and tells the LLM that it replaces the earlier ones. The earlier states stay in the conversation, which keeps it cacheable (see [Prompt Caching](#prompt-caching)). So keep large data that changes often out of `prompt`, and return it from a tool instead.
 
 ### Returning results of a tool to the AI
 
@@ -1399,6 +1402,29 @@ defineServerTool(
 | **Server** | Server config    | Server process   | DB queries, internal APIs      |
 | **Client** | React components | Browser          | UI state, DOM manipulation     |
 | **MCP**    | Remote endpoint  | External service | Third-party integrations       |
+
+### Prompt Caching
+
+LLM providers charge less for the start of a request that they have already seen. A chat sends its whole history on every step, so this is a large part of the cost. OpenAI and Gemini models cache automatically. For Anthropic models, set `cacheBreakpoint` on `AISDKAgent`:
+
+```typescript
+new AISDKAgent({
+  hooks: { loadConfig: () => ({ model: anthropic('claude-opus-5') }) },
+  // Cache the system prompt and the conversation so far
+  cacheBreakpoint: (message) => message.role === 'system' || message.isLast,
+})
+```
+
+`AISDKAgent` keeps the start of the request the same while a chat goes on. It sends the first application state in a system message. When the state changes, for example because a tool opened another page, it adds the new state after the tool results, or before the user's next message, as a user message in an `<application_state>` block. Later requests repeat it in the same place. These messages are not part of the chat history that the client gets.
+
+The cache is still lost when:
+
+- The tools change. They come before everything else in the request.
+- The system prompt from `loadConfig` changes.
+- The client reconnects, or the user opens another chat and comes back, after the state had changed. The server keeps the earlier states only for the current chat of a connection, so it starts over with the current state in the system message.
+- The states that no longer apply become larger than the rest of the messages. The server starts over then too, so that they do not fill the context window.
+
+Without a prompt cache, the earlier states only make the requests larger.
 
 ### Rate Limiting
 
