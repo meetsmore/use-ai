@@ -1,0 +1,43 @@
+apps/example/src/pages/DestructiveApprovalPage.tsx
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 92,101
+  s_a73deb78f0e49c::t_9d5021bbe74802 34,45
+apps/example/src/pages/ClientToolsPage.tsx
+  s_a73deb78f0e49c::t_9d5021bbe74802 51,151
+apps/example-nest-mcp-server/src/tools.service.ts
+  s_a73deb78f0e49c::t_0c7abfdea26f17 19,42,64,86,117,166,181
+apps/example/src/useTodoLogic.ts
+  s_a73deb78f0e49c::t_9d5021bbe74802 124
+packages/client/src/components/chatSlots/DefaultMessage.tsx
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 1,40-47
+packages/client/src/utils/toolCallRows.ts
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 74,76
+README.md
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 520,525,563-564
+apps/example/src/pages/MultiListPage.tsx
+  s_a73deb78f0e49c::t_9d5021bbe74802 80
+packages/client/src/utils/toolCallRows.test.ts
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 71-75
+apps/example/src/pages/TodoPage.tsx
+  s_a73deb78f0e49c::t_9d5021bbe74802 57
+apps/example/test/tool-approval.e2e.test.ts
+  s_a73deb78f0e49c::t_9d5021bbe74802 120,234,240,269
+apps/example/src/pages/RemoteMcpToolsPage.tsx
+  s_a73deb78f0e49c::t_5e858d1cfec1e8 115
+  s_a73deb78f0e49c::t_0c7abfdea26f17 98-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aa8049a02937ecb9e8b0e03607f15750390ba55a",
+  "prompts": {},
+  "sessions": {
+    "s_a73deb78f0e49c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc4d6a2d-a9bb-44cf-89f9-77892112379a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "yuma.ito <yuma.ito@meetsmore.com>"
+    }
+  }
+}
