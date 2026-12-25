@@ -36,7 +36,8 @@ jobs:
     # The E2E tests that run against the server's mock agent: no provider key, no paid calls.
     # The other E2E tests call a real model and are run locally.
     name: E2E (mock agent)
-    runs-on: ubuntu-latest
+    # Playwright 1.58 cannot install Chromium on Ubuntu 26.04, which ubuntu-latest now is.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout

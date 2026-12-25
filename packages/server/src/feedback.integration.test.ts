@@ -5,8 +5,9 @@
  * Langfuse is mocked to verify the correct API calls are made.
  */
 
-import { describe, expect, test, beforeEach, afterAll, mock } from 'bun:test';
+import { describe, expect, test, beforeEach, afterEach, afterAll, mock } from 'bun:test';
 import { UseAIServer } from './server';
+import { langfuse, _resetTracing } from './instrumentation';
 import { FeedbackPlugin } from './plugins/FeedbackPlugin';
 import { EventType } from './types';
 import {
@@ -472,6 +473,19 @@ describe('Feedback Integration', () => {
   });
 
   describe('RUN_FINISHED Event', () => {
+    // Another test file in this process may have started tracing: turn it off, so the run here is not traced.
+    let langfuseWasEnabled: boolean;
+
+    beforeEach(() => {
+      langfuseWasEnabled = langfuse.enabled;
+      langfuse.enabled = false;
+      _resetTracing();
+    });
+
+    afterEach(() => {
+      langfuse.enabled = langfuseWasEnabled;
+    });
+
     test('RUN_FINISHED of a run that is not traced has the run id and no trace id', async () => {
       const port = 9106;
 
