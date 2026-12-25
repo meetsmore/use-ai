@@ -48,7 +48,7 @@ export default function ClientToolsPage() {
         setCounter(0);
         return { success: true };
       },
-      { annotations: { destructiveHint: true, title: 'Deleting Everything' } }
+      { annotations: { destructiveHint: true, title: 'Delete everything' } }
     ),
   };
 
@@ -148,7 +148,7 @@ export default function ClientToolsPage() {
   {
     annotations: {
       destructiveHint: true,
-      title: 'Deleting Everything',
+      title: 'Delete everything',
     },
   }
 );`}

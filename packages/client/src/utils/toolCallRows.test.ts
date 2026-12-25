@@ -68,6 +68,11 @@ describe('getToolCallText', () => {
     expect(textOf(call({ title: 'Look up docs', status: 'error' }), {})).toBe('Look up docs (failed)');
   });
 
+  it('keeps the title the call was made with when another tool now has the name', () => {
+    const other = defineTool('T', () => {}, { annotations: { title: 'Save customer' } });
+    expect(textOf(call({ name: 'save', title: 'Save invoice' }), { save: other })).toBe('Save invoice');
+  });
+
   it('never shows the name of a tool it knows nothing about', () => {
     for (const name of ['mcp_internal_lookup', 'constructor']) {
       expect(textOf(call({ name }), {})).toBe('Run an action');

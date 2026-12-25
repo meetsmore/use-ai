@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useStrings, useTheme } from '../../theme';
 import { getDisplayTextFromContent, getTextFromContent } from '../../utils/messageContent';
 import {
@@ -37,9 +37,14 @@ export function DefaultMessage({
   const strings = useStrings();
   const [hovered, setHovered] = useState(false);
   const tools = useRegisteredTools();
-  const segments = message.role === 'assistant'
-    ? getAnswerSegments(streaming ? streamingParts : getTurnParts(sourceMessages), tools)
-    : [];
+  // Every bubble re-renders on each streamed token, and rebuilding a saved turn
+  // parses all of its tool results.
+  const liveParts = streaming ? streamingParts : undefined;
+  const isAssistant = message.role === 'assistant';
+  const segments = useMemo(
+    () => (isAssistant ? getAnswerSegments(liveParts ?? getTurnParts(sourceMessages), tools) : []),
+    [isAssistant, liveParts, sourceMessages, tools],
+  );
   const rows = segments.filter(segment => segment.kind === 'tool_call');
 
   // Info notices (e.g. the abort "generation stopped" bubble) are display-only

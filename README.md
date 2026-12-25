@@ -517,12 +517,12 @@ The `UseAIProvider` chat selects 4 random suggestions from all mounted component
 
 ### Tool Call Rows
 
-The chat shows every tool call as one line in the answer, where it was made: a spinner while it runs, then whether it finished, failed, was denied or was stopped. A saved chat shows the same lines.
+The chat shows every tool call as one line in the answer, where it was made: a spinner while it runs, then whether it finished, failed, was denied or was stopped. A saved chat shows the same lines. A run that fails, or that ends without a final text, is not saved, so its lines go away when it ends.
 
 The text never contains the tool's name. It is a short phrase, taken from the first of these that has one:
 
 1. The tool's `callLabel`, a function of the call's arguments
-2. The tool's `annotations.title`. This is the one for server and MCP tools
+2. The tool's `annotations.title`. This is the one for server and MCP tools, so give each of them a title
 3. `strings.toolCall.fallbackLabel` (`Run an action`)
 
 To let the AI say what a call is for, give the tool an argument for it:
@@ -560,6 +560,8 @@ const searchJobs = defineTool(
 - `callLabel: false` shows no row. Use it for a tool that draws its own UI, such as a question to the user.
 - `callLabel` only runs with arguments that match the tool's schema. While they are still arriving, or when a saved call has arguments of an older shape, the row uses the title or the fallback phrase.
 - `callLabel` is not saved with the chat. A chat opened where the tool has not been registered since the page loaded shows its title or the fallback phrase, and a row for a tool with `callLabel: false`. Register such a tool where the chat is.
+- A server or MCP tool always has a row, as `callLabel` is an option of `defineTool`.
+- When the user approves a call with edited arguments, `callLabel` still gets the arguments the AI wrote. If the approval UI allows edits, leave out of the phrase any value the user can change.
 
 ### Destructive Tool Approval
 

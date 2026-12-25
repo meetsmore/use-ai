@@ -121,7 +121,7 @@ export function useTodoLogic() {
         id: z.number().describe('The ID of the todo item to delete'),
       }),
       (input) => deleteTodoFn(input.id),
-      { annotations: { title: 'Deleting Todo', destructiveHint: true } }
+      { annotations: { title: 'Delete todo', destructiveHint: true } }
     ),
 
     toggleTodo: defineTool(

@@ -77,7 +77,7 @@ export default function MultiListPage() {
           message: `Deleted item ${input.itemId}`,
         };
       },
-      { annotations: { title: 'Deleting Item', destructiveHint: true } }
+      { annotations: { title: 'Delete item', destructiveHint: true } }
     ),
   };
 

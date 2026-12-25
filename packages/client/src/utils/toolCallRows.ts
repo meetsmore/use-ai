@@ -71,8 +71,9 @@ function labelFromArgs(tool: DefinedTool<z.ZodType> | undefined, args: string): 
 export function getToolCallText(part: ChatToolCallPart, tools: ToolsDefinition, strings: UseAIStrings): string {
   const tool = findTool(tools, part.name);
   const label = labelFromArgs(tool, part.args)
-    || tool?._options?.annotations?.title
+    // The title the call was made with. Another tool may have the name by now.
     || part.title
+    || tool?._options?.annotations?.title
     || strings.toolCall.fallbackLabel;
   const status = isUnfinished(part.status) ? 'running' : part.status;
   // A function, so a "$&" in the label is not read as a replacement pattern.

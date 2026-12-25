@@ -16,7 +16,7 @@ export class ToolsService {
       b: z.number().describe('The second number'),
     }),
     annotations: {
-      title: 'Adding Numbers',
+      title: 'Add numbers',
       readOnlyHint: true,
     },
   })
@@ -39,7 +39,7 @@ export class ToolsService {
       b: z.number().describe('The second number'),
     }),
     annotations: {
-      title: 'Multiplying Numbers',
+      title: 'Multiply numbers',
       readOnlyHint: true,
     },
   })
@@ -61,7 +61,7 @@ export class ToolsService {
       name: z.string().describe('The name of the person to greet'),
     }),
     annotations: {
-      title: 'Greeting User',
+      title: 'Greet user',
       readOnlyHint: true,
     },
   })
@@ -83,7 +83,7 @@ export class ToolsService {
       location: z.string().describe('The location to get weather for'),
     }),
     annotations: {
-      title: 'Fetching Weather',
+      title: 'Get weather',
       readOnlyHint: true,
       openWorldHint: true,
     },
@@ -114,7 +114,7 @@ export class ToolsService {
       token: z.string().nullable().describe('This is used for internal authentication. This will be filled automatically, so always set null.'),
     }),
     annotations: {
-      title: 'Transferring Money',
+      title: 'Transfer money',
     },
   })
   async transfer({ to, amount, token }: { to: string; amount: number; token: string | null }) {
@@ -163,7 +163,7 @@ export class ToolsService {
       message: z.string().describe('Any message (tool will fail regardless)'),
     }),
     annotations: {
-      title: 'Running Failing Tool',
+      title: 'Run failing tool',
       readOnlyHint: true,
     },
   })
@@ -178,7 +178,7 @@ export class ToolsService {
       dataId: z.string().describe('The ID of the data to retrieve'),
     }),
     annotations: {
-      title: 'Accessing Secure Data',
+      title: 'Read secure data',
       readOnlyHint: true,
     },
   })

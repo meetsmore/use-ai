@@ -95,8 +95,8 @@ You can help the user test these tools by calling them with various inputs.`,
         <h2 style={styles.subtitle}>Tool Annotations (Status Display)</h2>
         <p style={styles.text}>
           Each MCP tool has <code style={styles.code}>annotations</code> that include a{' '}
-          <code style={styles.code}>title</code> field. While a tool is executing, the chat UI
-          displays this title (e.g., "Adding Numbers...", "Fetching Weather...").
+          <code style={styles.code}>title</code> field. The chat shows it in the
+          row of each call (e.g., "Add numbers...", then "Add numbers").
         </p>
         <p style={styles.text}>
           Annotations follow the{' '}
@@ -112,7 +112,7 @@ You can help the user test these tools by calling them with various inputs.`,
   description: 'Add two numbers',
   parameters: z.object({ ... }),
   annotations: {
-    title: 'Adding Numbers',  // Shown in UI during execution
+    title: 'Add numbers',  // Shown in the tool call row, during and after the call
     readOnlyHint: true,
   },
 })`}
