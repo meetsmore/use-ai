@@ -23,6 +23,7 @@ export default defineConfig({
         OPENAI_API_KEY: '',
         AI_GATEWAY_API_KEY: '',
         USE_AI_ENABLE_MOCK_AGENT: 'true',
+        ENABLE_EXAMPLE_SERVER_TOOLS: 'true',
         CORS_ORIGIN: 'http://localhost:3000',
         LOG_SILENT: 'true',
       },

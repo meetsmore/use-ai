@@ -31,7 +31,7 @@ export default function DestructiveApprovalPage() {
         addLog(`Deleted: ${input.name}`);
         return { success: true, message: `Deleted ${input.name}` };
       },
-      { annotations: { destructiveHint: true, title: 'Deleting Item' } }
+      { annotations: { destructiveHint: true, title: 'Delete item' } }
     ),
 
     deleteAll: defineTool(
@@ -42,7 +42,7 @@ export default function DestructiveApprovalPage() {
         addLog(`Deleted all ${count} items`);
         return { success: true, message: `Deleted ${count} items` };
       },
-      { annotations: { destructiveHint: true, title: 'Deleting All Items' } }
+      { annotations: { destructiveHint: true, title: 'Delete all items' } }
     ),
 
     restoreDefaults: defineTool(
@@ -89,7 +89,7 @@ const deleteItem = defineTool(
   {
     annotations: {
       destructiveHint: true,     // Shows approval dialog
-      title: 'Deleting Item',    // Displayed in dialog header
+      title: 'Delete item',      // Shown in the dialog and the tool call row
     },
   }
 );
@@ -98,7 +98,7 @@ const deleteItem = defineTool(
 //   ┌─────────────────────────────────┐
 //   │  Confirmation Required          │
 //   │                                 │
-//   │  Deleting Item                  │
+//   │  Delete item                    │
 //   │  The AI wants to execute:       │
 //   │  deleteItem({ name: "Doc A" })  │
 //   │                                 │

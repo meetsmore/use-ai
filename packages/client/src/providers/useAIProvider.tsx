@@ -27,6 +27,7 @@ import { ThemeContext, StringsContext, defaultTheme, defaultStrings } from '../t
 import type { UseAITheme, UseAIStrings } from '../theme';
 import type { UseAIChatComponentOverrides } from '../components/chatSlots';
 import { ChatRenderersContext, type UseAIChatRenderers } from '../components/chatRenderers';
+import { RegisteredToolsContext } from '../components/registeredTools';
 import { logger, setDebugLogging } from '../utils/logger';
 
 /** Stable identity so a hidden chat's streaming parts do not re-render consumers. */
@@ -963,6 +964,14 @@ export function UseAIProvider({
     [codeBlockRenderers],
   );
 
+  // Keeps the tools of components that have unmounted, so the rows of calls made
+  // on one page still read the same, or stay hidden, after moving to another.
+  const seenToolsRef = useRef<ToolsDefinition>({});
+  const seenTools = useMemo(() => {
+    seenToolsRef.current = { ...seenToolsRef.current, ...toolSystem.aggregatedTools };
+    return seenToolsRef.current;
+  }, [toolSystem.aggregatedTools]);
+
   const isUIDisabled = CustomButton === null || CustomChat === null;
   const ButtonComponent = isUIDisabled ? null : (CustomButton || UseAIFloatingButton);
   const hasCustomChat = CustomChat !== undefined && CustomChat !== null;
@@ -1059,8 +1068,10 @@ export function UseAIProvider({
         <__UseAIContext.Provider value={value}>
           <__UseAIChatContext.Provider value={chatUIContextValue}>
             <ChatRenderersContext.Provider value={chatRenderersValue}>
-              {children}
-              {renderBuiltInChat()}
+              <RegisteredToolsContext.Provider value={seenTools}>
+                {children}
+                {renderBuiltInChat()}
+              </RegisteredToolsContext.Provider>
             </ChatRenderersContext.Provider>
           </__UseAIChatContext.Provider>
         </__UseAIContext.Provider>

@@ -7,6 +7,7 @@ import {
 import { mergeAssistantMessagesForDisplay } from './mergeAssistantMessages';
 import type { PersistedMessage } from '../providers/chatRepository/types';
 import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import { defineTool } from '../defineTool';
 
 /** A run that thinks, calls a tool, thinks again and answers in two steps. */
 const PARTS: ChatStreamingPart[] = [
@@ -81,27 +82,30 @@ describe('getReasoningPartsFromStreamingParts', () => {
 
 describe('hasStreamedAnswerContent', () => {
   it('is true once a step has produced text', () => {
-    expect(hasStreamedAnswerContent([{ kind: 'text', text: 'A' }])).toBe(true);
+    expect(hasStreamedAnswerContent([{ kind: 'text', text: 'A' }], {})).toBe(true);
   });
 
   it('is true once a step has produced reasoning', () => {
-    expect(hasStreamedAnswerContent([{ kind: 'reasoning', text: 'Hmm.' }])).toBe(true);
+    expect(hasStreamedAnswerContent([{ kind: 'reasoning', text: 'Hmm.' }], {})).toBe(true);
   });
 
-  // A tool call runs before the answer says anything. The bubble would be empty
-  // for the whole call, and the pending indicator that names the running tool
-  // would be suppressed behind it.
-  it('is false while only a tool call has started', () => {
-    expect(hasStreamedAnswerContent([
-      { kind: 'tool_call', toolCallId: 'tc1', name: 'search', args: '' },
-    ])).toBe(false);
+  const toolCall: ChatStreamingPart = {
+    kind: 'tool_call', toolCallId: 'tc1', name: 'ask', args: '', status: 'receiving-args',
+  };
+
+  it('is true once a tool call has started, as its row shows', () => {
+    expect(hasStreamedAnswerContent([toolCall], {})).toBe(true);
+  });
+
+  it('is false while only a tool without a row has started', () => {
+    expect(hasStreamedAnswerContent([toolCall], { ask: defineTool('Ask', () => {}, { callLabel: false }) })).toBe(false);
   });
 
   it('is false for a step opened before its first delta', () => {
-    expect(hasStreamedAnswerContent([{ kind: 'text', text: '' }])).toBe(false);
+    expect(hasStreamedAnswerContent([{ kind: 'text', text: '' }], {})).toBe(false);
   });
 
   it('is false between runs', () => {
-    expect(hasStreamedAnswerContent([])).toBe(false);
+    expect(hasStreamedAnswerContent([], {})).toBe(false);
   });
 });

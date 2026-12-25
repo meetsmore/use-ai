@@ -247,7 +247,11 @@ export { EventType } from '@ag-ui/core';
  * @see https://modelcontextprotocol.io/specification/2025-06-18/server/tools
  */
 export interface ToolAnnotations {
-  /** Human-readable title for the tool, shown in UI while executing */
+  /**
+   * Human-readable title for the tool. The chat shows it while the tool runs, in
+   * the approval dialog and in the call's row, also after the call finished,
+   * failed or was denied, so "Delete todo" reads better than "Deleting todo".
+   */
   title?: string;
   /** If true, the tool does not modify its environment (default: false) */
   readOnlyHint?: boolean;

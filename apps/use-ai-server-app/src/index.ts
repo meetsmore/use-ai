@@ -256,7 +256,7 @@ function createServerTools(): Record<string, ServerToolConfig> | undefined {
         b: z.number().describe('Second number'),
       }),
       async ({ a, b }) => ({ result: a + b }),
-      { annotations: { readOnlyHint: true } }
+      { annotations: { title: 'Add two numbers', readOnlyHint: true } }
     ),
     serverTransfer: defineServerTool(
       'Transfer money between accounts on the server side. Transfers over $1000 require user approval via ctx.requestApproval().',

@@ -131,6 +131,22 @@ export const defaultStrings = {
     fallbackMessages: ['Working', 'Processing', 'Thinking'],
   },
 
+  // One row per tool call in an answer. {label} is replaced with the phrase for the call.
+  toolCall: {
+    /** While the call is received, waits for approval or runs */
+    running: '{label}...',
+    /** The call returned a result */
+    done: '{label}',
+    /** The call failed */
+    error: '{label} (failed)',
+    /** The user denied the call */
+    rejected: '{label} (denied)',
+    /** The run ended before the call returned */
+    aborted: '{label} (stopped)',
+    /** Phrase for a call whose tool gives neither a `callLabel` nor a title */
+    fallbackLabel: 'Run an action',
+  },
+
   // Tool approval dialog
   toolApproval: {
     /** Title shown in the approval dialog */

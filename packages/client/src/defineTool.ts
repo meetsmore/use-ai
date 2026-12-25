@@ -84,10 +84,37 @@ export interface ToolExecutionContext {
 
 /**
  * Options for configuring tool behavior.
+ *
+ * @template TInput - The tool's validated input
  */
-export interface ToolOptions {
+export interface ToolOptions<TInput = unknown> {
   /** MCP-aligned annotations for tool behavior hints */
   annotations?: ToolAnnotations;
+  /**
+   * What the row for a call of this tool says in the chat. Return a short
+   * phrase for what the call does, e.g. `'Search open jobs'`. `strings.toolCall`
+   * turns it into the text for each status, e.g. "Search open jobs (failed)".
+   * `false` shows no row, for a tool that draws its own UI.
+   *
+   * The row uses `annotations.title`, then `strings.toolCall.fallbackLabel`,
+   * when this is not set or has nothing to say: the arguments are still
+   * arriving or do not match the schema, or it returned nothing or threw.
+   *
+   * @example
+   * ```typescript
+   * // The AI writes the phrase, in the user's language.
+   * const searchJobs = defineTool(
+   *   'Search jobs',
+   *   z.object({
+   *     query: z.string(),
+   *     purpose: z.string().describe('What this call does, in a few words for the user'),
+   *   }),
+   *   (input) => search(input.query),
+   *   { callLabel: (input) => input.purpose }
+   * );
+   * ```
+   */
+  callLabel?: false | ((input: TInput) => string | undefined);
 }
 
 /**
@@ -117,7 +144,7 @@ export interface DefinedTool<T extends z.ZodType> {
   /** The function to execute when the tool is called */
   fn: (input: z.infer<T>, ctx: ToolExecutionContext) => unknown | Promise<unknown>;
   /** Configuration options for the tool */
-  _options: ToolOptions;
+  _options: ToolOptions<z.infer<T>>;
   /** Converts this tool to a ToolDefinition for registration with the server */
   _toToolDefinition: (name: string) => ToolDefinition;
   /** Validates input and executes the tool function */
@@ -176,7 +203,7 @@ export function defineTool<TSchema extends z.ZodType>(
   description: string,
   schema: TSchema,
   fn: (input: z.infer<TSchema>, ctx: ToolExecutionContext) => unknown | Promise<unknown>,
-  options?: ToolOptions
+  options?: ToolOptions<z.infer<TSchema>>
 ): DefinedTool<TSchema>;
 
 /**
@@ -186,20 +213,20 @@ export function defineTool<TSchema extends z.ZodType>(
 export function defineTool<T extends z.ZodType>(
   description: string,
   schemaOrFn: T | ((ctx: ToolExecutionContext) => unknown),
-  fnOrOptions?: ((input: z.infer<T>, ctx: ToolExecutionContext) => unknown | Promise<unknown>) | ToolOptions,
-  options?: ToolOptions
+  fnOrOptions?: ((input: z.infer<T>, ctx: ToolExecutionContext) => unknown | Promise<unknown>) | ToolOptions<z.infer<T>>,
+  options?: ToolOptions<z.infer<T>>
 ): DefinedTool<T> {
   const isNoParamFunction = typeof schemaOrFn === 'function';
   const schema = (isNoParamFunction ? z.object({}) : schemaOrFn) as T;
 
   let actualFn: (input: z.infer<T>, ctx: ToolExecutionContext) => unknown | Promise<unknown>;
-  let actualOptions: ToolOptions;
+  let actualOptions: ToolOptions<z.infer<T>>;
 
   if (isNoParamFunction) {
     // Wrap no-param function: user writes (ctx?) => ..., we adapt to (input, ctx) => ...
     const noParamFn = schemaOrFn as (ctx: ToolExecutionContext) => unknown | Promise<unknown>;
     actualFn = (_input: z.infer<T>, ctx: ToolExecutionContext) => noParamFn(ctx);
-    actualOptions = (fnOrOptions as ToolOptions) || {};
+    actualOptions = (fnOrOptions as ToolOptions<z.infer<T>>) || {};
   } else {
     actualFn = fnOrOptions as (input: z.infer<T>, ctx: ToolExecutionContext) => unknown | Promise<unknown>;
     actualOptions = options || {};

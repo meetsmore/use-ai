@@ -1,21 +1,32 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useStrings, useTheme } from '../../theme';
 import { getDisplayTextFromContent, getTextFromContent } from '../../utils/messageContent';
 import {
   getReasoningPartsFromStreamingParts,
   getTextFromStreamingParts,
 } from '../../utils/streamingParts';
+import { getAnswerSegments, isUnfinished, type AnswerSegment } from '../../utils/toolCallRows';
+import { getTurnParts } from '../../utils/toolCalls';
 import { MarkdownContent } from '../MarkdownContent';
 import { FilePlaceholder } from '../FileChip';
 import { Reasoning } from '../Reasoning';
+import { ToolCallRow } from '../ToolCallRow';
+import { useRegisteredTools } from '../registeredTools';
 import { FeedbackButton } from './FeedbackButton';
 import { fileChipInfo, hasFileContent } from './messageFiles';
 import type { PersistedContentPart } from '../../providers/chatRepository/types';
 import type { ChatMessageSlotProps } from './types';
 
-/** One chat bubble: the message body plus its reasoning, files and feedback. */
+function renderSegment(segment: AnswerSegment) {
+  return segment.kind === 'text'
+    ? <MarkdownContent key={segment.key} content={segment.text} />
+    : <ToolCallRow key={segment.key} part={segment.part} />;
+}
+
+/** One chat bubble: the message body plus its reasoning, tool calls, files and feedback. */
 export function DefaultMessage({
   message,
+  sourceMessages,
   streaming,
   streamingParts,
   feedbackEnabled,
@@ -25,12 +36,25 @@ export function DefaultMessage({
   const theme = useTheme();
   const strings = useStrings();
   const [hovered, setHovered] = useState(false);
+  const tools = useRegisteredTools();
+  // Every bubble re-renders on each streamed token, and rebuilding a saved turn
+  // parses all of its tool results.
+  const liveParts = streaming ? streamingParts : undefined;
+  const isAssistant = message.role === 'assistant';
+  const segments = useMemo(
+    () => (isAssistant ? getAnswerSegments(liveParts ?? getTurnParts(sourceMessages), tools) : []),
+    [isAssistant, liveParts, sourceMessages, tools],
+  );
+  const rows = segments.filter(segment => segment.kind === 'tool_call');
 
   // Info notices (e.g. the abort "generation stopped" bubble) are display-only
   // system messages. Render a compact, centered pill: no reasoning dropdown,
   // markdown, feedback, or hover affordances.
   if (message.displayMode === 'info') {
     return (
+      <>
+      {/* The calls of a turn stopped before it said anything come with its notice. */}
+      {rows.length > 0 && <div>{rows.map(renderSegment)}</div>}
       <div
         data-testid="chat-message-info"
         className="chat-message chat-message-info"
@@ -52,6 +76,7 @@ export function DefaultMessage({
           {getDisplayTextFromContent(message.content)}
         </div>
       </div>
+      </>
     );
   }
 
@@ -76,6 +101,13 @@ export function DefaultMessage({
   // A block can be stored with no text (the provider returned only an encrypted
   // value, which is kept to replay the turn), so there may be nothing to show.
   const hasReasoningText = reasoningParts.some(part => part.text.trim());
+  // The rows sit between the texts they were called between. `message.content`
+  // still decides what a saved answer says: a custom slot can pass one it
+  // edited, which has no known places for the rows, so they go above it.
+  const segmentText = segments.flatMap(segment => (segment.kind === 'text' ? [segment.text] : [])).join('\n\n');
+  const body: AnswerSegment[] = segmentText === text ? segments : [...rows, { kind: 'text', key: 'text-0', text }];
+  // A running row already says the answer is in progress.
+  const hasRunningRow = segments.some(segment => segment.kind === 'tool_call' && isUnfinished(segment.part.status));
 
   return (
     <div
@@ -180,10 +212,9 @@ export function DefaultMessage({
               strings={strings}
             />
           )}
-          {streaming && !text ? (
+          {body.map(renderSegment)}
+          {streaming && !text && !hasRunningRow && (
             <span className="dots" style={{ opacity: 0.6 }}>...</span>
-          ) : (
-            <MarkdownContent content={text} />
           )}
         </>
       ) : (

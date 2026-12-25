@@ -117,7 +117,7 @@ test.describe('Tool Approval', () => {
     // Verify UI elements for single approval
     const dialogText = await approvalDialog.textContent();
     expect(dialogText).toContain('waiting for your approval');
-    expect(dialogText).toContain('Deleting Todo');
+    expect(dialogText).toContain('Delete todo');
     await expect(approveButton).toHaveText('Allow');
     await expect(rejectButton).toHaveText('Deny');
 
@@ -231,13 +231,13 @@ test.describe('Tool Approval', () => {
     const dialogText = await approvalDialog.textContent();
     expect(dialogText).toMatch(/waiting for your approval/);
     // In batch mode, shows "N actions" with "Allow All" / "Deny All" buttons
-    // In single mode, shows "Deleting Todo" with "Allow" / "Deny" buttons
+    // In single mode, shows "Delete todo" with "Allow" / "Deny" buttons
     const isBatchMode = dialogText?.includes('actions are waiting');
     if (isBatchMode) {
       await expect(approveButton).toHaveText('Allow All');
       await expect(rejectButton).toHaveText('Deny All');
     } else {
-      expect(dialogText).toContain('Deleting Todo');
+      expect(dialogText).toContain('Delete todo');
       await expect(approveButton).toHaveText('Allow');
       await expect(rejectButton).toHaveText('Deny');
     }
@@ -266,7 +266,7 @@ test.describe('Tool Approval', () => {
     const showDetailsButton = approvalDialog.locator('button:has-text("Show details")');
     await showDetailsButton.click();
     const detailsContent = await approvalDialog.textContent();
-    expect(detailsContent).toContain('Deleting Todo');
+    expect(detailsContent).toContain('Delete todo');
     expect(detailsContent).toContain('id'); // Tool arguments should show
 
     // Capture count before approve

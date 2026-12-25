@@ -10,6 +10,8 @@
  *   "multi-step reasoning" → reasoning + tool call + reasoning + text
  *   "empty reasoning"      → reasoning block with a signature but no text, then text
  *   "blank reasoning"      → reasoning block whose text is only line breaks, then text
+ *   "call T with {...}"    → text + a call of the tool T with that flat JSON object, one step for
+ *                            each time it is in the prompt, then text
  *   anything else          → short reasoning + text (default)
  *
  * With "multi-step reasoning":
@@ -161,6 +163,12 @@ function classifyMessages(params: Record<string, unknown>): ResponseType {
   return 'reasoning-simple';
 }
 
+/** The calls the last user message asks for with `call T with {...}`, in order. */
+function requestedToolCalls(params: Record<string, unknown>): Array<{ toolName: string; input: Record<string, unknown> }> {
+  return [...lastUserText(params).matchAll(/\bcall ([\w-]+) with (\{[^}]*\})/gi)]
+    .map(([, toolName, input]) => ({ toolName, input: JSON.parse(input) }));
+}
+
 /** The reasoning of a multi-step reply's `step` (1-based): `text`, or '' when the prompt asks for it empty. */
 function multiStepReasoning(params: Record<string, unknown>, step: number, text: string): string {
   const prompt = lastUserText(params).toLowerCase();
@@ -212,6 +220,7 @@ function reasoningFor(text: string, long: boolean): string {
  * - `"multi-step reasoning"` → reasoning + tool call + reasoning + text
  * - `"empty reasoning"` → reasoning block with a signature but no text, then text
  * - `"blank reasoning"` → reasoning block whose text is only line breaks, then text
+ * - `"call T with {...}"` → text + a call of the tool T for each time it is in the prompt, then text
  * - anything else → short reasoning + text (default)
  *
  * `"multi-step reasoning"` can be combined with `"empty reasoning"` (no step's block has text)
@@ -269,6 +278,19 @@ export function createMockReasoningModel(options: { chunkDelayInMs?: number } = 
         ...reasoningChunks(multiStepReasoning(p, 3, REASONING_STEP_3), MOCK_SIGNATURE),
         ...textChunks('Here are the results: the current server time has been retrieved, and 42 + 58 = 100.'),
         finishChunk(),
+      ], undefined, chunkDelayInMs);
+    }
+
+    const toolCalls = requestedToolCalls(p);
+    if (toolCalls.length > 0) {
+      const prompt = (p.prompt || []) as PromptMessage[];
+      const step = prompt.slice(prompt.map(m => m.role).lastIndexOf('user')).filter(m => m.role === 'tool').length;
+      const call = toolCalls[step];
+      const reply = call ? `Step ${step + 1} of ${toolCalls.length}.` : 'All the calls are done.';
+      return makeStreamResponse([
+        ...textChunks(reply),
+        ...(call ? toolCallChunks(`tc-call-${Date.now()}`, call.toolName, call.input) : []),
+        finishChunk(call ? 'tool-calls' : 'stop'),
       ], undefined, chunkDelayInMs);
     }
 

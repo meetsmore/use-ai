@@ -11,6 +11,7 @@ import type { SavedCommand } from '../commands/types';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useStrings, useTheme } from '../theme';
+import { useRegisteredTools } from './registeredTools';
 import type { UseAIStrings, UseAITheme } from '../theme';
 import type { ChatStreamingPart, ExecutingToolDisplay } from '../hooks/useServerEvents';
 import type { ModifiedToolArgs } from '../hooks/useToolSystem';
@@ -192,6 +193,7 @@ export function UseAIChatPanel({
 }: UseAIChatPanelProps) {
   const strings = useStrings();
   const theme = useTheme();
+  const registeredTools = useRegisteredTools();
 
   // Opt-out features: each defaults to enabled via DEFAULT_ENABLED_FEATURES.
   const features = { ...DEFAULT_ENABLED_FEATURES, ...enabledFeatures };
@@ -223,7 +225,7 @@ export function UseAIChatPanel({
   // stays empty: the answer is passed as `streamingParts`, and the slot decides
   // how to render it.
   const provisionalMessage: DisplayMessage | null =
-    hasStreamedAnswerContent(streamingParts) && !persistedStreamingAnswer
+    hasStreamedAnswerContent(streamingParts, registeredTools) && !persistedStreamingAnswer
       ? {
           id: streamingMessageId ?? PROVISIONAL_MESSAGE_ID,
           role: 'assistant',

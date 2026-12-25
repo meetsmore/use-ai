@@ -90,6 +90,20 @@ describe('createMockReasoningModel', () => {
     expect(reasoning).not.toContain('15!');
   });
 
+  test('calls the tools the prompt names, one per step, then answers', async () => {
+    // The result of an earlier turn does not count as a step of this one.
+    const prompt = [user('hi'), toolResult, user('Call search with {"q":"a"}, then call save with {}.')];
+    const toolCall = async (messages: Message[]) => {
+      const { stream } = await createMockReasoningModel({ chunkDelayInMs: 0 }).doStream({ prompt: messages } as never);
+      for await (const chunk of stream) if (chunk.type === 'tool-call') return [chunk.toolName, chunk.input];
+    };
+
+    expect(await toolCall(prompt)).toEqual(['search', '{"q":"a"}']);
+    expect(await toolCall([...prompt, toolResult])).toEqual(['save', '{}']);
+    expect(await toolCall([...prompt, toolResult, toolResult])).toBeUndefined();
+    expect((await respond([...prompt, toolResult, toolResult])).text).toBe('All the calls are done.');
+  });
+
   test('counts and ends with the requested word', async () => {
     const { text } = await respond([
       user('Count from 1 to 300, one number per line. After the last number, write the single word ALPHA.'),
