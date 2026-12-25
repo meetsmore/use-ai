@@ -24,8 +24,6 @@ mock.module('../instrumentation', () => ({
     enabled: false,
     client: undefined,
   },
-  pushTraceIdForRun: () => {},
-  popTraceIdForRun: () => undefined,
 }));
 
 // Import after mocking

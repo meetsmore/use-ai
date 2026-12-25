@@ -2,7 +2,7 @@ import { describe, expect, test, mock, spyOn } from 'bun:test';
 import { AISDKAgent } from './AISDKAgent';
 import { logger } from '../logger';
 import * as telemetry from '../telemetry';
-import type { AgentInput, EventEmitter, AGUIEventExtended } from './types';
+import type { AgentInput, EventEmitter, AGUIEventExtended, PendingToolCall } from './types';
 import { EventType, ErrorCode, TOOL_APPROVAL_REQUEST } from '../types';
 import type { ToolDefinition } from '../types';
 import type { RemoteToolDefinition } from '../mcp';
@@ -17,7 +17,6 @@ import {
   or,
   not,
 } from '../utils/toolFilters';
-import { pushTraceIdForRun, popTraceIdForRun } from '../instrumentation';
 
 /**
  * Helper to create a streaming mock model that emits text
@@ -94,14 +93,12 @@ function createTestInput(overrides: Partial<AgentInput> = {}): AgentInput {
     session: {
       socket: {} as never,
       clientId: 'client-1',
-      threadId: 'thread-1',
-      tools: [],
-      state: null,
       pendingToolCalls: new Map(),
       pendingToolApprovals: new Map(),
       ipAddress: '127.0.0.1',
     },
     runId,
+    threadId: 'thread-1',
     abortSignal: new AbortController().signal,
     messages: [
       { role: 'user', content: 'Hello' },
@@ -367,7 +364,7 @@ describe('AISDKAgent', () => {
           const receivedToolCallId = (toolCallEnd as { toolCallId: string }).toolCallId;
           const resolver = input.session.pendingToolCalls.get(receivedToolCallId);
           if (resolver) {
-            resolver(JSON.stringify({ success: true }));
+            resolver.resolve(JSON.stringify({ success: true }));
           }
 
           resolve();
@@ -509,7 +506,7 @@ describe('AISDKAgent', () => {
           const receivedToolCallId = (toolCallEnd as { toolCallId: string }).toolCallId;
           const resolver = input.session.pendingToolCalls.get(receivedToolCallId);
           if (resolver) {
-            resolver(JSON.stringify({ success: true, message: 'Logged out' }));
+            resolver.resolve(JSON.stringify({ success: true, message: 'Logged out' }));
           }
 
           resolve();
@@ -550,17 +547,7 @@ describe('AISDKAgent', () => {
       emit: (event) => emittedEvents.push(event),
     };
 
-    const session = {
-      socket: {} as never,
-      clientId: 'client-1',
-      threadId: 'thread-1',
-      tools: [] as never[],
-      state: null,
-      pendingToolCalls: new Map<string, (content: string) => void>(),
-      ipAddress: '127.0.0.1',
-    };
-
-    const input = createTestInput({ session: session as never });
+    const input = createTestInput();
     const result = await agent.run(input, eventEmitter);
 
     expect(result.success).toBe(true);
@@ -642,17 +629,7 @@ describe('AISDKAgent', () => {
         emit: (event) => emittedEvents.push(event),
       };
 
-      const session = {
-        socket: {} as never,
-        clientId: 'client-1',
-        threadId: 'thread-1',
-        tools: [] as never[],
-        state: null,
-        pendingToolCalls: new Map<string, (content: string) => void>(),
-          ipAddress: '127.0.0.1',
-      };
-
-      const input = createTestInput({ session: session as never });
+      const input = createTestInput();
       const result = await agent.run(input, eventEmitter);
 
       expect(result.success).toBe(true);
@@ -751,17 +728,7 @@ describe('AISDKAgent', () => {
         emit: (event) => emittedEvents.push(event),
       };
 
-      const session = {
-        socket: {} as never,
-        clientId: 'client-1',
-        threadId: 'thread-1',
-        tools: [] as never[],
-        state: null,
-        pendingToolCalls: new Map<string, (content: string) => void>(),
-          ipAddress: '127.0.0.1',
-      };
-
-      const input = createTestInput({ session: session as never });
+      const input = createTestInput();
       const result = await agent.run(input, eventEmitter);
 
       expect(result.success).toBe(true);
@@ -831,18 +798,7 @@ describe('AISDKAgent', () => {
         emit: (event) => emittedEvents.push(event),
       };
 
-      const session = {
-        socket: {} as never,
-        clientId: 'client-1',
-        threadId: 'thread-1',
-        tools: [] as never[],
-        state: null,
-        pendingToolCalls: new Map<string, (content: string) => void>(),
-        ipAddress: '127.0.0.1',
-      };
-
       const input = createTestInput({
-        session: session as never,
         messages: [
           { role: 'user', content: 'First message' },
           { role: 'assistant', content: 'First response' },
@@ -972,17 +928,7 @@ describe('AISDKAgent', () => {
         parameters: { type: 'object', properties: { value: { type: 'string' } } },
       };
 
-      const session = {
-        socket: {} as never,
-        clientId: 'client-1',
-        threadId: 'thread-1',
-        tools: [testTool] as never[],
-        state: null,
-        pendingToolCalls: new Map<string, (content: string) => void>(),
-          ipAddress: '127.0.0.1',
-      };
-
-      const input = createTestInput({ session: session as never, tools: [testTool] as never[] });
+      const input = createTestInput({ tools: [testTool] as never[] });
       const result = await agent.run(input, eventEmitter);
 
       expect(result.success).toBe(true);
@@ -1202,8 +1148,6 @@ describe('AISDKAgent', () => {
         systemPrompt: 'Use tools to modify the UI.',
         state: testState,
       });
-      // Also set session.state so buildStateMessage picks it up
-      input.session.state = testState;
       const result = await agent.run(input, eventEmitter);
 
       expect(result.success).toBe(true);
@@ -1232,7 +1176,6 @@ describe('AISDKAgent', () => {
         systemPrompt: 'Use tools to modify the UI.',
         state: testState,
       });
-      input.session.state = testState;
       const result = await agent.run(input, eventEmitter);
 
       expect(result.success).toBe(true);
@@ -1262,7 +1205,7 @@ describe('AISDKAgent', () => {
     // `systemPrompt` config) is now covered by the "loadConfig" describe below,
     // since the run config — including systemPrompt — is supplied by loadConfig.
 
-    test('state message is rebuilt from session.state between steps', async () => {
+    test('state message is rebuilt from input.state between steps', async () => {
       // Track all system messages sent in each step call
       const capturedPerStep: Array<Array<{ role: string; content: string }>> = [];
       const toolCallId = 'tool-call-state-test';
@@ -1358,7 +1301,6 @@ describe('AISDKAgent', () => {
         state: initialState,
         systemPrompt: 'You are interacting with a web application.',
       });
-      input.session.state = initialState;
 
       // Start run in background
       const runPromise = agent.run(input, eventEmitter);
@@ -1370,14 +1312,14 @@ describe('AISDKAgent', () => {
           if (toolCallEnd) {
             clearInterval(checkInterval);
 
-            // Simulate navigation: update session.state (as server.handleToolResult does)
-            input.session.state = { currentPage: '/todo', todos: ['Buy groceries'] };
+            // Simulate navigation: input.state is replaced (as server.handleToolResult does)
+            input.state = { currentPage: '/todo', todos: ['Buy groceries'] };
 
             // Resolve the pending tool call
             const receivedToolCallId = (toolCallEnd as { toolCallId: string }).toolCallId;
             const resolver = input.session.pendingToolCalls.get(receivedToolCallId);
             if (resolver) {
-              resolver(JSON.stringify({ success: true }));
+              resolver.resolve(JSON.stringify({ success: true }));
             }
             resolve();
           }
@@ -1399,7 +1341,7 @@ describe('AISDKAgent', () => {
       expect(step1StateMsg).toBeDefined();
       expect(step1StateMsg!.content).toContain('/mcp-tools');
 
-      // Step 2: state message should contain updated state (rebuilt from session.state)
+      // Step 2: state message should contain updated state (rebuilt from input.state)
       const step2StateMsg = capturedPerStep[1].find(m => m.content.includes('currentPage'));
       expect(step2StateMsg).toBeDefined();
       expect(step2StateMsg!.content).toContain('/todo');
@@ -1952,7 +1894,7 @@ describe('AISDKAgent', () => {
      */
     function waitAndResolveToolCall(
       emittedEvents: AGUIEventExtended[],
-      session: { pendingToolCalls: Map<string, (content: string) => void> },
+      session: { pendingToolCalls: Map<string, PendingToolCall> },
       result: string = JSON.stringify({ success: true }),
       timeout: number = 10000,
     ): Promise<void> {
@@ -1965,7 +1907,7 @@ describe('AISDKAgent', () => {
               clearInterval(checkInterval);
               const resolver = session.pendingToolCalls.get(tcId);
               if (resolver) {
-                resolver(result);
+                resolver.resolve(result);
               }
               resolve();
               return;
@@ -1976,13 +1918,9 @@ describe('AISDKAgent', () => {
       });
     }
 
-    test('MCP tools should be preserved in session.tools when client sends updated tools mid-run', async () => {
-      // Bug: server.handleToolResult replaces session.tools with only client tools,
-      // dropping MCP tools. The agent reads session.tools at each step, so if MCP tools
-      // are removed from session.tools between steps, they disappear from the model.
-      //
-      // This test verifies the agent sees both client and MCP tools on step(1) when
-      // session.tools is correctly maintained (with the fix in server.handleToolResult).
+    test('client and MCP tools both reach the model at every step', async () => {
+      // The agent reads input.tools at each step. That server.handleToolResult keeps the
+      // MCP tools there when the client sends its tools mid-run is tested in server.test.ts.
 
       const capturedToolsPerStep: string[][] = [];
       const toolCallId = 'tool-call-mcp-bug';
@@ -2066,7 +2004,6 @@ describe('AISDKAgent', () => {
       const input = createTestInput({
         tools: [clientTool, mcpTool],
       });
-      input.session.tools = [clientTool, mcpTool] as ToolDefinition[];
 
       const runPromise = agent.run(input, eventEmitter);
 
@@ -2079,7 +2016,7 @@ describe('AISDKAgent', () => {
       // Step 0: both client and MCP tools should be present
       expect(capturedToolsPerStep[0].sort()).toEqual(['mcp_search', 'navigate']);
 
-      // Step 1: MCP tools should still be present (session.tools was not modified)
+      // Step 1: MCP tools should still be present (input.tools was not modified)
       expect(capturedToolsPerStep[1].sort()).toEqual(['mcp_search', 'navigate']);
     });
 
@@ -2159,7 +2096,6 @@ describe('AISDKAgent', () => {
       };
 
       const input = createTestInput({ tools: [mcpTool] });
-      input.session.tools = [mcpTool] as ToolDefinition[];
 
       await agent.run(input, eventEmitter);
 
@@ -2225,7 +2161,6 @@ describe('AISDKAgent', () => {
       const headersB = { 'http://mcp.test/*': { headers: { Authorization: 'Bearer user-b' } } };
 
       const inputA = createTestInput({ tools: [mcpTool] });
-      inputA.session.tools = [mcpTool] as ToolDefinition[];
       const inputB: AgentInput = { ...createTestInput({ tools: [mcpTool] }), session: inputA.session, mcpHeaders: headersB };
       inputA.mcpHeaders = headersA;
 
@@ -2280,7 +2215,6 @@ describe('AISDKAgent', () => {
       const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model: mockModel }) } });
       const headers = { 'http://mcp.test/*': { headers: { Authorization: 'Bearer user-a' } } };
       const input = createTestInput({ tools: [mcpTool] });
-      input.session.tools = [mcpTool] as ToolDefinition[];
       input.mcpHeaders = headers;
 
       // Approve as soon as the request is emitted; waitForApproval registers the resolver right after.
@@ -2369,7 +2303,6 @@ describe('AISDKAgent', () => {
       };
 
       const input = createTestInput({ tools: [serverTool] });
-      input.session.tools = [serverTool] as ToolDefinition[];
 
       await agent.run(input, eventEmitter);
 
@@ -2463,7 +2396,6 @@ describe('AISDKAgent', () => {
       };
 
       const input = createTestInput({ tools: [mcpTool] });
-      input.session.tools = [mcpTool] as ToolDefinition[];
 
       await agent.run(input, eventEmitter);
 
@@ -2547,7 +2479,6 @@ describe('AISDKAgent', () => {
       };
 
       const input = createTestInput({ tools: [serverTool] });
-      input.session.tools = [serverTool] as ToolDefinition[];
 
       await agent.run(input, eventEmitter);
 
@@ -2657,36 +2588,6 @@ describe('AISDKAgent', () => {
     });
   });
 
-  describe('Trace ID cleanup on error', () => {
-    test('popTraceIdForRun is called on error to prevent memory leak', async () => {
-      const mockModel = new MockLanguageModelV3({
-        doStream: async () => {
-          throw new Error('API Error');
-        },
-      });
-
-      const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model: mockModel }) } });
-
-      const emittedEvents: AGUIEventExtended[] = [];
-      const eventEmitter: EventEmitter = {
-        emit: (event) => emittedEvents.push(event),
-      };
-
-      const input = createTestInput();
-
-      // Pre-populate a trace ID for this run (simulating what the span processor would do)
-      pushTraceIdForRun(input.runId, 'trace-123');
-
-      const result = await agent.run(input, eventEmitter);
-
-      expect(result.success).toBe(false);
-
-      // Verify the trace ID was cleaned up by the catch block
-      // (popTraceIdForRun returns undefined when already removed)
-      expect(popTraceIdForRun(input.runId)).toBeUndefined();
-    });
-  });
-
   describe('Pre-streamText error recording', () => {
     test('records pre-streamText errors via span.recordError', async () => {
       // To trigger a pre-streamText error, we use a cacheBreakpoint function that throws.
@@ -2715,7 +2616,7 @@ describe('AISDKAgent', () => {
           setOutput: () => {},
           end: () => {},
           endWithError: () => {},
-          popTraceId: () => undefined,
+          traceId: undefined,
           recordError: (params: { runId: string; errorCategory: string; errorMessage: string }) => {
             recordedCalls.push(params);
           },
@@ -3345,7 +3246,7 @@ describe('AISDKAgent', () => {
             clearInterval(checkInterval);
             const resolver = input.session.pendingToolCalls.get(completedToolCallId);
             if (resolver) {
-              resolver(JSON.stringify({ success: true, id: 1 }));
+              resolver.resolve(JSON.stringify({ success: true, id: 1 }));
             }
             resolve();
           }

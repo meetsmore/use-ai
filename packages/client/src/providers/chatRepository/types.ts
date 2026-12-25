@@ -162,7 +162,7 @@ export interface Chat {
 }
 
 /**
- * Options for creating a new chat.
+ * Options for a new chat (`chat.create()`).
  */
 export interface CreateChatOptions {
   title?: string;
@@ -184,15 +184,12 @@ export interface ListChatsOptions {
  * Abstract repository interface for chat persistence.
  * Implementations can store chats locally (localStorage, IndexedDB)
  * or remotely (REST API, GraphQL, etc.)
+ *
+ * There is no method that creates a chat. A new chat lives in memory, with an id from
+ * {@link generateChatId}, until its first message: `saveChat` is then called with an id the
+ * repository has not seen, and stores it as a new chat.
  */
 export interface ChatRepository {
-  /**
-   * Creates a new chat and returns its ID.
-   * @param options Optional configuration for the new chat
-   * @returns Promise resolving to the new chat ID
-   */
-  createChat(options?: CreateChatOptions): Promise<string>;
-
   /**
    * Loads a chat by ID.
    * @param id Chat ID to load
@@ -201,7 +198,8 @@ export interface ChatRepository {
   loadChat(id: string): Promise<Chat | null>;
 
   /**
-   * Saves or updates a chat.
+   * Stores the whole chat: a new chat when the repository has none with `chat.id`, otherwise
+   * in place of the one it has.
    * @param chat Chat to save
    * @returns Promise resolving when save is complete
    */
@@ -226,16 +224,6 @@ export interface ChatRepository {
    * @returns Promise resolving when all chats are deleted
    */
   deleteAll(): Promise<void>;
-
-  /**
-   * Updates metadata for a chat.
-   * By default, merges with existing metadata. Set `overwrite: true` to replace entirely.
-   * @param id Chat ID
-   * @param metadata Metadata to set/merge
-   * @param overwrite If true, replaces all metadata instead of merging
-   * @returns Promise resolving when update is complete
-   */
-  updateMetadata(id: string, metadata: ChatMetadata, overwrite?: boolean): Promise<void>;
 }
 
 /**

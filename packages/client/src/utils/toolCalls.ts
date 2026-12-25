@@ -1,5 +1,5 @@
 import type { PersistedMessage } from '../providers/chatRepository/types';
-import type { ChatStreamingPart, ChatToolCallStatus } from '../hooks/useServerEvents';
+import type { ChatStreamingPart, ChatToolCallStatus } from '../providers/chat/runStream';
 import { getTextFromContent } from './messageContent';
 
 /** Parses JSON, or returns undefined when the text is not JSON, e.g. a tool that returned plain text. */

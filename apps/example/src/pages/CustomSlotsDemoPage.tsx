@@ -102,7 +102,7 @@ function OrbitHeader({
   );
 }
 
-function OrbitEmptyState({ suggestions, connected, loading, onSelectSuggestion }: ChatEmptyStateSlotProps) {
+function OrbitEmptyState({ suggestions, connected, chatAcceptsMessages, loading, onSelectSuggestion }: ChatEmptyStateSlotProps) {
   const prompts = suggestions.length > 0 ? suggestions : FALLBACK_SUGGESTIONS;
 
   return (
@@ -121,7 +121,7 @@ function OrbitEmptyState({ suggestions, connected, loading, onSelectSuggestion }
             key={prompt}
             type="button"
             onClick={() => onSelectSuggestion(prompt)}
-            disabled={!connected || loading}
+            disabled={!connected || !chatAcceptsMessages || loading}
             data-testid="orbit-suggestion"
           >
             <span>0{index + 1}</span>
@@ -225,17 +225,18 @@ function OrbitPendingIndicator({ executingTool, fileProcessing }: ChatPendingInd
 function OrbitComposer({
   input,
   connected,
+  chatAcceptsMessages,
   loading,
   placeholder,
   canSend,
-  canAbort,
+  canStop,
   attachments,
   fileUploadEnabled,
   fileError,
   pendingApprovals,
   onInputChange,
   onSend,
-  onAbort,
+  onStop,
   onOpenFilePicker,
   onRemoveAttachment,
   onAddFiles,
@@ -280,7 +281,7 @@ function OrbitComposer({
           }}
           placeholder={placeholder}
           rows={2}
-          disabled={!connected}
+          disabled={!connected || !chatAcceptsMessages}
         />
         <div className="orbit-composer-actions">
           <div>
@@ -291,8 +292,8 @@ function OrbitComposer({
             )}
             <small>{connected ? 'Enter to send · Shift + Enter for a new line' : 'Waiting for the server…'}</small>
           </div>
-          {canAbort ? (
-            <button type="button" className="orbit-send-button is-stop" onClick={onAbort} aria-label="Stop response">
+          {canStop ? (
+            <button type="button" className="orbit-send-button is-stop" onClick={onStop} aria-label="Stop response">
               ■
             </button>
           ) : (

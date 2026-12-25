@@ -1,13 +1,12 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { AgentInfo } from '../types';
-import type { UseAIClient } from '../client';
 import { logger } from '../utils/logger';
 
 export interface UseAgentSelectionOptions {
-  /** Reference to the UseAIClient (can be null during initialization) */
-  clientRef: React.MutableRefObject<UseAIClient | null>;
-  /** Whether the client is connected (triggers subscription when true) */
-  connected: boolean;
+  /** The agents the server of the current connection offers (`ConnectionState.agents`). */
+  serverAgents: AgentInfo[];
+  /** That server's default agent, or `null` before it said. */
+  defaultAgent: string | null;
   /**
    * Optional list of agent IDs to show in the UI.
    * When provided, only agents with these IDs will be shown (if they exist on the server).
@@ -25,6 +24,11 @@ export interface UseAgentSelectionReturn {
   selectedAgent: string | null;
   /** Sets the agent to use for requests (null to use server default) */
   setAgent: (agentId: string | null) => void;
+  /**
+   * The selected agent as it is now, for a run that is sent before the next render (a
+   * `setAgent()` followed by a send). The same function on every render.
+   */
+  getSelectedAgent: () => string | null;
 }
 
 /**
@@ -76,10 +80,11 @@ function filterAgents(
  * Hook for managing agent selection state.
  *
  * Features:
- * - Subscribes to agent changes from the server
- * - Tracks available agents, default agent, and user selection
- * - Syncs selection state with the WebSocket client
- * - Filters agents based on visibleAgentIds (list of IDs)
+ * - Tracks the user's selection
+ * - Filters the server's agents based on visibleAgentIds (list of IDs)
+ *
+ * The selection belongs to the page: it is kept here only, and goes to the server with each
+ * run (`getSelectedAgent`). It stays when the connection is replaced.
  *
  * @example
  * ```typescript
@@ -88,7 +93,7 @@ function filterAgents(
  *   defaultAgent,
  *   selectedAgent,
  *   setAgent,
- * } = useAgentSelection({ clientRef, connected });
+ * } = useAgentSelection({ serverAgents: connection.agents, defaultAgent: connection.defaultAgent });
  *
  * // Select a specific agent
  * setAgent('claude-3-5-sonnet');
@@ -103,19 +108,17 @@ function filterAgents(
  * const {
  *   availableAgents, // Only includes agents with these IDs
  * } = useAgentSelection({
- *   clientRef,
- *   connected,
+ *   serverAgents: connection.agents,
+ *   defaultAgent: connection.defaultAgent,
  *   visibleAgentIds: ['claude-sonnet', 'claude-opus']
  * });
  * ```
  */
 export function useAgentSelection({
-  clientRef,
-  connected,
+  serverAgents,
+  defaultAgent,
   visibleAgentIds,
 }: UseAgentSelectionOptions): UseAgentSelectionReturn {
-  const [serverAgents, setServerAgents] = useState<AgentInfo[]>([]);
-  const [defaultAgent, setDefaultAgent] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
 
   // Filter agents based on config
@@ -124,31 +127,18 @@ export function useAgentSelection({
     [serverAgents, defaultAgent, visibleAgentIds]
   );
 
+  // The selection as it is now, for a run that is sent before the next render.
+  const selectedAgentRef = useRef<string | null>(null);
   /**
    * Sets the agent to use for requests.
    * Pass null to reset to server default.
    */
   const setAgent = useCallback((agentId: string | null) => {
+    selectedAgentRef.current = agentId;
     setSelectedAgent(agentId);
-    if (clientRef.current) {
-      clientRef.current.setAgent(agentId);
-    }
     logger.debug('[AgentSelection] Agent set to:', agentId ?? 'server default');
-  }, [clientRef]);
-
-  // Subscribe to agent changes from the server
-  useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !connected) return;
-
-    const unsubscribe = client.onAgentsChange((agents, defaultAgentId) => {
-      logger.debug('[AgentSelection] Received agents:', agents, 'default:', defaultAgentId);
-      setServerAgents(agents);
-      setDefaultAgent(defaultAgentId);
-    });
-
-    return unsubscribe;
-  }, [clientRef, connected]);
+  }, []);
+  const getSelectedAgent = useCallback(() => selectedAgentRef.current, []);
 
   // Auto-select the appropriate agent when visibleAgentIds is provided
   // Priority: 1) defaultAgent if it's in availableAgents, 2) first available agent
@@ -165,5 +155,6 @@ export function useAgentSelection({
     defaultAgent,
     selectedAgent,
     setAgent,
+    getSelectedAgent,
   };
 }

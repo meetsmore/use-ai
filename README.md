@@ -291,6 +291,10 @@ Not all aspects of AG-UI protocol are implemented now, but it feel free to open 
 
 There are some minor extensions to the protocol:
 
+**Events**:
+- Every event of a run carries `runId`, the id the client sent in `run_agent`. The server adds it, whatever the agent emits.
+- `RUN_STARTED` and `RUN_FINISHED` carry `traceId` when the run is traced: the agent emits it. The page has it from the start, so the answer of a run the user stopped can get feedback too. `runId` is the run's id on every event and is never a trace ID.
+
 **Message Types**:
 - `message_feedback`: Sends user feedback on an AI message (see 'Feedback').
 - `tool_approval_response`: Sends the user's answer to a tool approval request.
@@ -540,8 +544,8 @@ When the AI attempts to call a tool marked with `destructiveHint: true`:
 
 An approval can only be answered from the chat whose run asked for it:
 
-- Switching to another chat (or deleting the run's chat) rejects the pending approvals with the reason `The user switched to another chat`, also when the request arrives after the switch. The run then finishes in its own chat (if the run's chat was deleted, its answer is not saved). Runtime approvals (`ctx.requestApproval`) resolve to `{ approved: false, reason: 'The user switched to another chat' }`. This applies to runs sent from the chat; a run started with `useAI().generate()` belongs to no chat, so its approvals stay until answered.
-- When the run ends without an answer (stopped, failed, disconnected, or the provider unmounted), the pending approvals are dropped. Approving afterwards runs nothing.
+- Switching to another chat rejects the pending approvals with the reason `The user switched to another chat`, also when the request arrives after the switch. The run then finishes in its own chat. Runtime approvals (`ctx.requestApproval`) resolve to `{ approved: false, reason: 'The user switched to another chat' }`.
+- When the run ends without an answer (stopped, failed, disconnected, its chat deleted, or the provider unmounted), the pending approvals are dropped. Approving afterwards runs nothing.
 
 **Batch Approvals:**
 
@@ -640,15 +644,74 @@ If you wanted to have chats stored on the server, with the users account, you ca
 ```tsx
 import { UseAIProvider } from '@meetsmore-oss/use-ai-client';
 
+// Create the repository once, outside the component or with useMemo.
+const chatRepository = new MyChatRepository();
+
 root.render(
   <UseAIProvider
     serverUrl="wss://your-server.com"
-    chatRepository={{new MyChatRepository()}} // define your own chat repository for storing history.
+    chatRepository={chatRepository} // define your own chat repository for storing history.
   >
     <App />
   </UseAIProvider>
 );
 ```
+
+**New chats.** `ChatRepository` has no method that creates a chat. A new chat (`chat.create()`, the "new chat" button, the chat that replaces a deleted one) is kept in memory with an id from `generateChatId()`. It is not listed, and its metadata is not saved, until its first message: `saveChat` is then called with an id the repository has not seen, and must store it as a new chat.
+
+**Slow or failing repositories.** While a chat is open, the chat in memory is the source of truth and the repository holds a copy. A message, an answer, feedback or a metadata change is shown first and saved in the background. Writes to the same chat run one at a time, in order. If a save fails, the chat stays on screen and the built-in chat shows a notice with a retry button. With your own UI, read the state from the context:
+
+```tsx
+const { chat } = useAIContext();
+
+chat.saveStatus; // 'saved' | 'saving' | 'error'
+chat.saveError;  // the error of the failed save, or null
+chat.retrySave(); // save again; the next change to the chat also saves everything
+```
+
+**Which chat to start with.** `initialChat` is `'latest'` (default: the most recently updated chat), `'new'` (a new, empty chat, without reading the repository) or `{ chatId }`. `chat.status` is `'initializing'` until that chat is open, then `'ready'`, or `'error'` when the repository failed. `chat.sendMessage()` does not wait for it: a message sent while `chat.status` is not `'ready'`, or while `chat.load()` is opening another chat, is rejected (`isMessageNotAdded(error)` is true), and is sent again once the chat is open. `sendMessage(text, { newChat: true })` is not affected: it opens its own chat. `chat.create()` and `chat.load()` do not wait either: they open their own chat at once, which ends the initialization, and an error of it, as well. The built-in chat disables its input while no chat takes a message (`chatAcceptsMessages` of the `Composer` and `EmptyState` slots, `init.acceptsMessages` of the chat context; `connected` only says whether the server is reachable), and shows a notice with a retry button when the initialization failed.
+
+```tsx
+<UseAIProvider serverUrl="wss://your-server.com" chatRepository={chatRepository} initialChat="new">
+```
+
+**Deleting a chat.** `chat.delete(chatId)` takes the chat off the screen at once and ends a run in flight in it. When the displayed chat is deleted, a new chat is displayed in its place at once, and a message sent meanwhile goes to the new chat. When the repository fails, `chat.delete()` rejects and the chat exists again as it was, with what was added to it meanwhile: it is listed and can be loaded again. A run that the delete ended leaves an error message under its message. The chat is not put back on screen: the new chat stays displayed. The built-in chat shows a notice when a chat could not be deleted or opened.
+
+**Changing the repository.** In normal use a provider has one repository from mount to unmount. `chatRepository` can become another instance: that is a way through for a migration or an upgrade (the same user moves from `localStorage` to your server), and a safety net, so a provider that is given a new instance never goes on using the old one quietly. When it changes, everything starts again: the provider drops the open chat, aborts a run in flight, mounts the chat UI again and loads the new repository's chats. The provider's children are not remounted, so their state is kept. Do not create the repository inline in JSX: a new instance on every render restarts the chat on every render.
+
+For another user or another tenant, mount the provider again instead (give `<UseAIProvider>` a `key`, such as the user's id): then the connection, the registered tools and the state of the components under it start again too.
+
+What was not saved by then is lost. The save the previous repository is working on is left to finish; a save that waits behind it, or one that had failed, is dropped. Keep the repository while `chat.saveStatus` is not `'saved'` if the changes matter.
+
+Unmounting the provider ends things the same way: a run in flight is aborted (a client tool at work gets `ctx.signal`), and a function of `chat` that the application kept has no effect afterwards (one that returns a promise rejects).
+
+**One run at a time.** A message sent while an answer is still being generated waits for that run to end, then goes to the chat displayed by then. Every run belongs to one chat: the history that goes to the model is that chat's messages (error messages included, notices such as "generation stopped" left out), and the answer is saved in that chat. A lost connection ends the run.
+
+**Stopping a run.** The stop button, and `stopRun()` from `useAIContext()`, end the run at once: the page does not wait for the server. What the run had answered is saved in its chat with a "generation stopped" notice, and the next message can go out. It also works before the run went to the server (while attachments are processed or `forwardedPropsProvider` runs): the `sendMessage()` of that run then rejects with an error named `AbortError`, and when the message was not in the chat yet the built-in chat puts the text back into the input.
+
+**A send that fails.** `chat.sendMessage()` rejects when the message did not become a run. When the message was not added to the chat (no chat was open or another one was being opened, the connection was down, an attachment failed), the built-in chat puts the text back into the input. When it was already added, the chat gets an error message under it. A chat UI of your own can tell the two apart with `isMessageNotAdded(error)`.
+
+**Upgrading from 3.0.** The chat lifecycle changes above come with these changes:
+
+- The server must be upgraded before the client. The server now puts `runId` on every event of a run and the trace ID of a traced run in `traceId` of `RUN_STARTED` and `RUN_FINISHED`, and the client takes only the events that name the run in flight: an event without `runId`, of another run, or that arrives while no run is in flight is dropped. With an older server no run shows an answer or ends on the page. A page that was loaded before the server was upgraded cannot send feedback on an answer until it is reloaded.
+- A custom agent emits the trace ID of a traced run as `traceId` of `RUN_STARTED` and `RUN_FINISHED`, not as `runId`: the server no longer moves it. `ClientSession.finishedRunIds` is `runTraceIds` (feedback is taken for a run from its start), and a run that is not traced adds nothing to it. The answer of a run the user stopped is saved with the run's trace ID and has feedback buttons. On the page, the answer of a run that is not traced is saved without a `traceId` (it was saved with the run id).
+- `ChatRepository.createChat` is gone, and so is `LocalStorageChatRepository.createChat()`. A new chat is kept in memory and reaches the repository through `saveChat` with its first message.
+- `chat.updateMetadata()` takes no chat id: it changes the chat on screen, and is saved with `saveChat`. `ChatRepository.updateMetadata` is gone, and nothing calls it in a repository that still has it.
+- `UseAIClient` keeps no conversation: `messages`, `threadId`, `setThreadId()`, `loadMessages()` and `clearConversation()` are gone. `sendPrompt()` takes the chat and its history; `runMessages` has the messages of the latest run. `onTextMessage()` and `onToolCall()` are gone: `onEvent()` hears every event.
+- `useAI()` no longer returns `generate`, `response`, `loading` and `error`, and takes no `onError`. Use `useAIContext().chat.sendMessage()`.
+- `chat.create()`, `chat.load()` and `chat.sendMessage()` do not wait for the first chat. A message sent before a chat is open, or while `chat.load()` is opening one, is rejected.
+- The `Composer` and `EmptyState` slots get `chatAcceptsMessages`. A slot of your own should disable its input while it is `false`: a message sent then is rejected.
+- `ChatPanelProps.onSendMessage` returns a promise that rejects when the message was not sent. A `CustomChat` should catch it (see `isMessageNotAdded`).
+- A `CustomChat` is mounted again when `chatRepository` becomes another instance.
+- When the chat of a run in flight is deleted or its repository is replaced, or the user stops the run, the run ends at once and the next message goes out without waiting for the server. `useAIContext().abortRun()` is now `stopRun()`: it is what the user does, and it also stops a run that was not sent yet. `UseAIClient.abortRun()` keeps its name, for the instruction to the server: it sends `abort_run` and takes nothing more from the run. The props of the chat panel and of the `Composer` slot follow: `onAbort` is `onStop`, `canAbort` is `canStop`.
+- A tool's description and parameters go to the server as they are when a message is sent. Before, the server kept getting the first ones for as long as the tool's name stayed the same.
+- When `serverUrl` changes, the provider drops the connection and makes another: `connected` is `false`, and the agents and the feedback buttons of the previous server are gone, from the render that has the new URL. The selected agent stays.
+- `UseAIClient` keeps nothing of the page or of the server. Its tools and state are read when it sends: pass `{ tools(), state() }` as the second constructor argument (`ClientPage`); `registerTools()`, `updateState()` and `state` are gone, and `sendToolResponse()` takes no state. The agent comes with each run (`sendPrompt()`'s `target.agent`); `setAgent()`, `selectedAgent` and `currentAgent` are gone. What the server says about itself is handed on: `onServerInfo()` replaces `onAgentsChange()`, `onLangfuseConfigChange()`, `availableAgents` and `defaultAgent`, and `submitFeedback()` does not check that the server takes feedback. `onConnectionStateChange()` reports changes only: it does not call the handler with the current state.
+- `useFeedback` is gone. `useAgentSelection` takes the server's agents (`serverAgents`, `defaultAgent`) instead of `clientRef` and `connected`, and `usePromptState` takes only `systemPrompt`. An application uses `useAIContext().agents`.
+- `useChatManagement`, `useToolSystem`, `useServerEvents` and `useMessageQueue` are gone, with their `Use…Options` and `Use…Return` types: what they did is no longer made of React hooks. An application uses `UseAIProvider` and `useAIContext()`. The types a chat UI of your own needs are exported: `InitialChat`, `ChatStatus`, `SendMessageOptions`, `RegisterToolsOptions`, `PendingToolApproval`, `ModifiedToolArgs`, `ChatStreamingPart`, `ChatToolCallStatus`, `ExecutingToolDisplay`.
+- `clearTransformationCache` is gone, and so is `LocalStorageChatRepository.updateMetadata()`. `processAttachments()` keeps results only in a `cache` that is passed to it; the provider's is dropped with the chat repository.
+- Server: a run's thread, tools and state are the run's, not the connection's. `ClientSession.threadId`, `currentRunId`, `tools` and `state` are gone: a custom agent reads `input.threadId`, `input.runId`, `input.tools` and `input.state`. Code that builds an `AgentInput` itself (a test of an agent or a plugin) passes `threadId` there. `createClientToolExecutor()` takes the run (`input`) instead of the session, and a value of `ClientSession.pendingToolCalls` is a `PendingToolCall` (`{ resolve, run }`), not a function. `RunSpan.popTraceId()` is `RunSpan.traceId`.
+- Server: a run's `abortSignal` (also `ctx.abortSignal` of a server tool) is aborted when the run ends, however it ends, with a `RunEnded` reason. Before, it was aborted only by `abort_run` and a disconnect.
 
 ### Chat Metadata
 
@@ -675,7 +738,7 @@ const { chat } = useAIContext();
 const currentChat = await chat.get();
 console.log(currentChat?.metadata); // { documentType: 'invoice', customerId: '12345' }
 
-// Update metadata (merges with existing by default)
+// Update the metadata of the chat on screen (merges with existing by default)
 await chat.updateMetadata({ processed: true });
 
 // Or replace all metadata
@@ -686,6 +749,8 @@ await chat.updateMetadata({ newField: 'value' }, true); // overwrite = true
 ### Programmatic Chat Control
 
 You can send messages to the chat programmatically from your application code using `chat.sendMessage()` from `useAIContext()`. This is useful for triggering AI conversations from button clicks, form submissions, or other user interactions.
+
+`chat.sendMessage()` resolves when the message went to the server. A message sent during a run waits for that run to end. **Do not `await` it inside a tool**: a tool runs as part of a run, so the run cannot end before the tool returns, and the tool would wait for itself. Call it without `await` there, and the message goes out after the run. The first call made while a tool is executing logs a warning.
 
 ```tsx
 import { useAIContext } from '@meetsmore-oss/use-ai-client';
@@ -778,19 +843,14 @@ root.render(
 > TODO: This needs to be easier, using the client currently is awkward.
 
 ```typescript
-const { 
+const {
   serverUrl,
   connected,
-  registerTools,
-  unregisterTools,
-  updatePrompt,
   client,
-  currentChatId,
-  createNewChat, 
-  loadChat, 
-  deleteChat, 
-  listChats, 
-  clearCurrentChat 
+  tools,    // tools.register(), tools.unregister()
+  prompts,  // prompts.update()
+  chat,     // chat.currentId, chat.create(), chat.load(), chat.delete(), chat.list(), chat.clear(), chat.sendMessage()
+  stopRun,
 } = useAIContext();
 ```
 
@@ -846,6 +906,11 @@ function Composer({ input, onInputChange, onSend, canSend }: ChatComposerSlotPro
 Available slots are `Header`, `EmptyState`, `Message`, `PendingIndicator`,
 `Composer`, `ToolApproval`, and `Disclaimer`. Provider-level `chatComponents` apply to all
 chat instances. A specific `<UseAIChat components={...} />` takes precedence.
+
+The `Composer` and `EmptyState` slots get two separate props: `connected` (the connection to
+the server) and `chatAcceptsMessages` (a chat is open and no other one is being opened). A
+message sent while either is false is rejected, so disable your input on both, as the
+built-in ones do.
 
 **Migrating a `CustomChat` from 1.17:** `ChatPanelProps` no longer carries
 `streamingText` and `streamingReasoning`, and `ReasoningProps` no longer carries
@@ -1061,15 +1126,7 @@ Files matching the same MIME pattern key are grouped together and passed as a si
 Transformers receive a `context` object containing:
 - `chat`: The chat the file is sent from (includes metadata set via `chat.updateMetadata()`)
 
-This allows transformers to access chat metadata (e.g., document type hints). To write metadata from a transformer, pass `context.chat.id` as the third argument of `chat.updateMetadata()`: the user may have switched chats while the file was processed, and without an id the update goes to the chat on screen.
-
-```typescript
-transform: async (files, context) => {
-  const documentId = await uploadDocument(files[0]);
-  await chat.updateMetadata({ documentId }, false, context.chat?.id);
-  return [`Document ${documentId}`];
-}
-```
+This allows transformers to access chat metadata (e.g., document type hints). `chat.updateMetadata()` changes the chat on screen: when the user switched chats while the file was processed, a transformer that calls it writes to the chat the user switched to, not to `context.chat`.
 
 ### Theme Customization
 
@@ -1133,8 +1190,11 @@ When multiple agents are configured, users can select which agent to use:
 ```
 
 ```tsx
-const { selectedAgent, availableAgents, selectAgent } = useAgentSelection();
+const { agents } = useAIContext();
+// agents.available, agents.default, agents.selected, agents.set(agentId)
 ```
+
+The selection belongs to the page, not to the connection: it goes to the server with each message, and stays when `serverUrl` changes.
 
 A chat can be bound to one agent when it is created. Every message sent in that chat goes to that agent, whatever the global selection is, including after a reload. Use this instead of choosing the agent from the conversation text:
 
@@ -1431,7 +1491,7 @@ The plugin reads Langfuse credentials from `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_S
 
 If these are set, the `FeedbackPlugin` will be enabled automatically.
 
-The plugin accepts feedback only for a trace that a run on the same connection returned in `RUN_FINISHED`. Such a run passed your `beforeRunAuthorized` and `beforeRunAgent` hooks, so a client that cannot run cannot write scores. Feedback on an answer from an earlier connection (after a page reload or reconnect) or from another tab is dropped.
+The plugin accepts feedback only for a trace that a run on the same connection returned in `RUN_STARTED` or `RUN_FINISHED`. Such a run passed your `beforeRunAuthorized` and `beforeRunAgent` hooks, so a client that cannot run cannot write scores. Feedback on an answer from an earlier connection (after a page reload or reconnect) or from another tab is dropped. The text of an answer the user stopped has feedback buttons too. A run that ends without text after its last tool call has none, stopped or not.
 
 **Client setup:**
 

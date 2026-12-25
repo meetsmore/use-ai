@@ -192,4 +192,73 @@ describe('tool cleanup on navigation (unmount)', () => {
     expect(runAgentPageB.data.tools.some((t: any) => t.name === 'toolB')).toBe(true);
     expect(runAgentPageB.data.tools.some((t: any) => t.name === 'toolA')).toBe(false);
   });
+
+  // The server gets the tools as they are when a run is sent. Nothing is told to the client
+  // when a component renders again, so nothing can be skipped because "the tools are the same".
+  it('sends the description and the parameters a tool has now, when its name is unchanged', async () => {
+    let setUnit: (unit: string) => void;
+    let capturedClient: any = null;
+
+    function PageSimulator({ children }: { children: ReactNode }) {
+      const [unit, _setUnit] = useState('metres');
+      setUnit = _setUnit;
+
+      return (
+        <UseAIProvider serverUrl="ws://localhost:8081">
+          <ComponentWithTools unit={unit} />
+          <ClientCapture />
+          {children}
+        </UseAIProvider>
+      );
+    }
+
+    function ClientCapture() {
+      const ctx = React.useContext(__UseAIContext);
+      if (ctx?.client) capturedClient = ctx.client;
+      return null;
+    }
+
+    // Defined inline, as applications do: a new tool object on every render, under the same name.
+    function ComponentWithTools({ unit }: { unit: string }) {
+      useAI({
+        tools: {
+          setLength: defineTool(
+            `Set the length, in ${unit}`,
+            unit === 'metres' ? z.object({ metres: z.number() }) : z.object({ feet: z.number() }),
+            () => ({ success: true })
+          ),
+        },
+        prompt: `Lengths are in ${unit}`,
+        invisible: true,
+      });
+      return null;
+    }
+
+    const { result } = renderHook(
+      () => useAI({ invisible: true }),
+      { wrapper: PageSimulator }
+    );
+    await waitFor(() => {
+      expect(result.current.connected).toBe(true);
+    });
+
+    capturedClient.sendPrompt('first');
+    await waitFor(() => expect(findSentMessage('run_agent')).toBeDefined());
+    const first = findSentMessage('run_agent').data;
+    expect(first.tools).toMatchObject([{ name: 'setLength', description: 'Set the length, in metres' }]);
+    expect(Object.keys(first.tools[0].parameters.properties)).toEqual(['metres']);
+    expect(first.state).toEqual({ context: 'Lengths are in metres' });
+
+    getSentMessages().length = 0;
+    await act(async () => {
+      setUnit!('feet');
+    });
+
+    capturedClient.sendPrompt('second');
+    await waitFor(() => expect(findSentMessage('run_agent')).toBeDefined());
+    const second = findSentMessage('run_agent').data;
+    expect(second.tools).toMatchObject([{ name: 'setLength', description: 'Set the length, in feet' }]);
+    expect(Object.keys(second.tools[0].parameters.properties)).toEqual(['feet']);
+    expect(second.state).toEqual({ context: 'Lengths are in feet' });
+  });
 });

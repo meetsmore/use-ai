@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { renderHook, waitFor } from '@testing-library/react';
 import React, { ReactNode } from 'react';
-import { UseAIProvider } from '../src/providers/useAIProvider';
+
 import { useAI } from '../src/useAI';
 import { defineTool } from '../src/defineTool';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import {
   setupMockWebSocket,
   restoreMockWebSocket,
   simulateToolCall,
+  UseAIProvider,
   findSentMessage,
 } from './integration-test-utils';
 
@@ -69,7 +70,7 @@ describe('tool_result sends aggregated state from all hooks', () => {
     });
 
     // Simulate a tool call on addTodo (owned by ComponentA)
-    simulateToolCall('tool-call-1', 'addTodo', { text: 'buy eggs' });
+    await simulateToolCall('tool-call-1', 'addTodo', { text: 'buy eggs' });
 
     // Wait for the tool_result to be sent
     await waitFor(() => {

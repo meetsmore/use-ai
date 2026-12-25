@@ -14,6 +14,7 @@ import SendMessageFileTransformerPage from './pages/SendMessageFileTransformerPa
 import ErrorTracingTestPage from './pages/ErrorTracingTestPage';
 import ClientToolsPage from './pages/ClientToolsPage';
 import ChatHistoryPage from './pages/ChatHistoryPage';
+import RemoteStoragePage from './pages/RemoteStoragePage';
 import SlashCommandsPage from './pages/SlashCommandsPage';
 import CustomUIPage from './pages/CustomUIPage';
 import CustomSlotsDemoPage from './pages/CustomSlotsDemoPage';
@@ -60,6 +61,7 @@ const NAV_CATEGORIES: NavCategory[] = [
       { path: '/embedded-chat', label: 'Embedded Chat' },
       { path: '/programmatic-chat', label: 'Programmatic Chat' },
       { path: '/chat-history', label: 'Chat History' },
+      { path: '/remote-storage', label: 'Remote Chat Storage' },
       { path: '/slash-commands', label: 'Slash Commands' },
     ],
   },
@@ -173,6 +175,7 @@ function AppContent() {
         <Route path="/embedded-chat"><EmbeddedChatPage /></Route>
         <Route path="/programmatic-chat"><ProgrammaticChatPage /></Route>
         <Route path="/chat-history"><ChatHistoryPage /></Route>
+        <Route path="/remote-storage"><RemoteStoragePage /></Route>
         <Route path="/slash-commands"><SlashCommandsPage /></Route>
         <Route path="/custom-slots-demo"><CustomSlotsDemoPage /></Route>
         <Route path="/custom-ui"><CustomUIPage /></Route>

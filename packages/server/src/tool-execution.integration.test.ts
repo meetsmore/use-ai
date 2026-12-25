@@ -424,3 +424,88 @@ describe('Server tool argument validation', () => {
     server.close();
   });
 });
+
+describe('Runs that overlap on one connection', () => {
+  const pageTool = [{ name: 'page_tool', description: 'runs in the page', parameters: { type: 'object', properties: {} } }] as Tool[];
+
+  function startServer(port: number, model: ReturnType<typeof createSequentialMockModel>) {
+    const seen: Array<{ runId: string; state: unknown }> = [];
+    const server = new UseAIServer({
+      port,
+      agents: { test: new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } }) },
+      defaultAgent: 'test',
+      tools: {
+        whoami: defineServerTool('Reports the run it is called in', z.object({}), (_args, ctx) => {
+          seen.push({ runId: ctx.runId, state: ctx.state });
+          return { ok: true };
+        }),
+      },
+    });
+    cleanup.trackServer(server);
+    return { server, seen };
+  }
+
+  test('a run keeps its own runId and state while a later run starts and ends', async () => {
+    const port = 9140;
+    const { server, seen } = startServer(port, createSequentialMockModel([
+      { toolCalls: [{ toolCallId: 'first-page-call', toolName: 'page_tool', input: {} }] }, // first run, step 1
+      { text: 'second run done' },                                                           // second run
+      { toolCalls: [{ toolCallId: 'first-whoami', toolName: 'whoami', input: {} }] },        // first run, step 2
+      { text: 'first run done' },
+    ]));
+    const socket = await cleanup.createTestClient(port);
+
+    const firstStarted = waitForEventType(socket, EventType.RUN_STARTED);
+    const firstWaits = waitForEventType(socket, EventType.TOOL_CALL_END);
+    sendRunAgent(socket, { prompt: 'first', tools: pageTool, state: { page: 'first' } });
+    const firstRunId = ((await firstStarted) as { runId: string }).runId;
+    await firstWaits;
+
+    const secondFinished = waitForEventType(socket, EventType.RUN_FINISHED);
+    sendRunAgent(socket, { prompt: 'second', tools: pageTool, state: { page: 'second' } });
+    await secondFinished;
+
+    const firstFinished = waitForEventType(socket, EventType.RUN_FINISHED);
+    sendToolResult(socket, 'first-page-call', { ok: true });
+    await firstFinished;
+
+    expect(seen).toEqual([{ runId: firstRunId, state: { page: 'first' } }]);
+
+    socket.disconnect();
+    server.close();
+  });
+
+  test('a tool result that belongs to no run in flight changes no run', async () => {
+    const port = 9141;
+    const { server, seen } = startServer(port, createSequentialMockModel([
+      { toolCalls: [{ toolCallId: 'live-page-call', toolName: 'page_tool', input: {} }] },
+      { toolCalls: [{ toolCallId: 'live-whoami', toolName: 'whoami', input: {} }] },
+      { text: 'done' },
+    ]));
+    const socket = await cleanup.createTestClient(port);
+
+    const started = waitForEventType(socket, EventType.RUN_STARTED);
+    const waits = waitForEventType(socket, EventType.TOOL_CALL_END);
+    sendRunAgent(socket, { prompt: 'go', tools: pageTool, state: { page: 'mine' } });
+    const runId = ((await started) as { runId: string }).runId;
+    await waits;
+
+    // The late result of a run that already ended, with what its page looked like.
+    socket.emit('message', {
+      type: 'tool_result',
+      data: {
+        messageId: 'late', toolCallId: 'ended-run-call', content: '{}', role: 'tool',
+        forwardedProps: { state: { page: 'stale' }, tools: [{ name: 'stale_tool', description: 'gone', parameters: { type: 'object', properties: {} } }] },
+      },
+    });
+
+    const finished = waitForEventType(socket, EventType.RUN_FINISHED);
+    sendToolResult(socket, 'live-page-call', { ok: true });
+    await finished;
+
+    expect(seen).toEqual([{ runId, state: { page: 'mine' } }]);
+
+    socket.disconnect();
+    server.close();
+  });
+});

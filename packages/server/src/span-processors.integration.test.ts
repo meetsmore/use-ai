@@ -59,6 +59,8 @@ describe('Custom Span Processors', () => {
 
   afterAll(() => {
     cleanup.cleanup();
+    // Tracing is global to the process: do not leave it on for the test files that run after this one.
+    _resetTracing();
   });
 
   test('custom span processor receives spans from an agent run', async () => {

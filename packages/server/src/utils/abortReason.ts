@@ -21,6 +21,14 @@ export class RunAbortedByClientDisconnect extends RunAbortedError {
   }
 }
 
+/** The run ended (finished, failed or was refused) and something was still waiting on its signal. */
+export class RunEnded extends RunAbortedError {
+  constructor() {
+    super('Run ended');
+    this.name = 'RunEnded';
+  }
+}
+
 /**
  * Aborts the controller, tagging the signal with the cause. No-op when the
  * controller is missing. When it is already aborted, the native `abort()` is

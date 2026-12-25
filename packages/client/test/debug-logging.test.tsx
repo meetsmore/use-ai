@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { render, waitFor, act } from '@testing-library/react';
 import React from 'react';
 import { z } from 'zod';
-import { UseAIProvider } from '../src/providers/useAIProvider';
+
 import { useAI } from '../src/useAI';
 import { defineTool } from '../src/defineTool';
 import { DEBUG_STORAGE_KEY, setDebugLogging } from '../src/utils/logger';
@@ -10,6 +10,7 @@ import {
   setupMockWebSocket,
   restoreMockWebSocket,
   simulateToolCall,
+  UseAIProvider,
   findSentMessage,
   useStableTools,
 } from './integration-test-utils';
@@ -80,7 +81,7 @@ async function runToolCall(debug?: boolean): Promise<void> {
   );
 
   await act(async () => {
-    simulateToolCall('call-1', 'saveNote', { text: SECRET });
+    await simulateToolCall('call-1', 'saveNote', { text: SECRET });
   });
 
   await waitFor(() => expect(findSentMessage('tool_result')).toBeDefined());

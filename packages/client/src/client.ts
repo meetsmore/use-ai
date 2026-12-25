@@ -4,7 +4,6 @@ import type {
   Message,
   RunAgentInput,
   AGUIEvent,
-  TextMessageStartEvent,
   TextMessageContentEvent,
   ToolCallStartEvent,
   ToolCallArgsEvent,
@@ -33,20 +32,6 @@ import { logger } from './utils/logger';
 export type AGUIEventHandler = (event: AGUIEvent) => void;
 
 /**
- * Simplified message handler for text responses.
- */
-export type MessageHandler = (content: string) => void;
-
-/**
- * Tool call handler that receives the tool name, arguments, and a callback to send the result.
- */
-export type ToolCallHandler = (
-  toolCallId: string,
-  toolName: string,
-  args: Record<string, unknown>
-) => void;
-
-/**
  * Receives a tool call's result as the client records it for the conversation
  * history: the JSON string sent back to the model, e.g. `'{"success":true}'`,
  * or one the client writes itself, `'{"rejected":true,...}'` for a call the
@@ -56,22 +41,104 @@ export type ToolCallHandler = (
 export type ToolResultHandler = (toolCallId: string, content: string) => void;
 
 /**
+ * Receives the messages of a step the run has finished, as they enter `runMessages`: an
+ * assistant message with tool calls, then the results of those calls.
+ */
+export type RunStepHandler = (messages: Message[]) => void;
+
+/**
  * Where a run goes: its thread, the history it carries, and its agent.
- * Pass it to {@link UseAIClient.sendPrompt} to dispatch a run for a thread other than the one
- * the client currently shows.
+ * The client keeps no conversation between runs: every run brings its own history.
  */
 export interface RunTarget {
   /** Thread (chat) id of the run. */
   threadId: string;
   /** Conversation history before the new user message. */
   messages: Message[];
-  /** Agent for the run. `null` means the server default. */
+  /** Agent for the run, chosen by the page. `null` means the server default. */
   agent: string | null;
 }
 
 /**
+ * What the server says about itself after a connection opens: its agents, or whether it
+ * takes feedback on answers. The client keeps neither: it hands each on (`onServerInfo`).
+ */
+export type ServerInfo =
+  | { agents: AgentInfo[]; defaultAgent: string | null }
+  | { langfuseEnabled: boolean };
+
+/**
+ * What the client reads of the page each time something goes to the server: the client
+ * tools and the state the page has at that moment. The client keeps no copy of either.
+ */
+export interface ClientPage {
+  /** The client tools the page has now, as they go to the server. */
+  tools(): ToolDefinition[];
+  /** The state of the page now (the prompts of its components), or `null`. */
+  state(): unknown;
+}
+
+/** A page with no tools and no state: for a client that is used without one. */
+const NO_PAGE: ClientPage = { tools: () => [], state: () => null };
+
+/**
+ * What is being put together of one step of a run: one assistant message, and the results
+ * of the tool calls it makes.
+ */
+interface RunStep {
+  /** The assistant message of the step. `null` before RUN_STARTED, and once the run was finalized. */
+  message: { id: string; role: 'assistant'; content: string } | null;
+  /** The text streamed for the step. Stays readable after the run was finalized. */
+  text: string;
+  toolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string }; encryptedValue?: string }>;
+  /** Tool results of the step, pushed to the run's messages after its assistant message. */
+  toolResults: Message[];
+  reasoningBlocks: ReasoningPart[];
+  /** The text of the reasoning block that is streaming. */
+  reasoningText: string;
+}
+
+/** A step with nothing in it. `open`: it has an assistant message to put together. */
+function newStep(open: boolean): RunStep {
+  return {
+    message: open ? { id: uuidv4(), role: 'assistant', content: '' } : null,
+    text: '',
+    toolCalls: [],
+    toolResults: [],
+    reasoningBlocks: [],
+    reasoningText: '',
+  };
+}
+
+/**
+ * One run on the wire: its id, the messages it was sent with and adds, the client tools it
+ * was sent, and what is being put together from its events. Made by `sendPrompt`; the
+ * client keeps the latest one, and drops it as a whole for the next.
+ */
+class WireRun {
+  /** Whether the run is in flight: sent, and not finished, failed or aborted. */
+  inFlight: boolean;
+  /** Every client tool sent to the server during the run, by name. See getRunTool(). */
+  readonly tools = new Map<string, ToolDefinition>();
+  /** The tool calls of the run as their arguments stream in, by id. */
+  readonly toolCalls = new Map<string, { name: string; args: string }>();
+  step: RunStep = newStep(false);
+
+  constructor(
+    /** `null` for the one a client starts with: no run was sent. */
+    readonly id: string | null,
+    /** The history the run was sent with, then its turn as it streams. */
+    readonly messages: Message[],
+  ) {
+    this.inFlight = id !== null;
+  }
+}
+
+/**
  * Client for communicating with the UseAI server.
- * Uses the AG-UI protocol (https://docs.ag-ui.com/), so will be compatible with other AG-UI compliant servers.
+ * The events are those of the AG-UI protocol (https://docs.ag-ui.com/), with one addition the
+ * client depends on: the server puts `runId` on every event of a run, and an event without
+ * it is dropped. A server that does not do that gets no answer shown.
  *
  * Handles:
  * - Connection management, via a {@link UseAITransport}
@@ -86,67 +153,36 @@ export class UseAIClient {
   private transportUnsubscribes: Array<() => void> = [];
   private eventHandlers: Map<string, AGUIEventHandler> = new Map();
 
-  // Session state
-  private _threadId: string | null = null;
-  private _tools: ToolDefinition[] = [];
-  // Every client tool sent to the server during the current run, by name. See getRunTool().
-  private _runTools: Map<string, ToolDefinition> = new Map();
-  private _messages: Message[] = [];
-  // Message buffer of the in-flight run when it belongs to a thread other than the one shown
-  // (dispatched for another thread, or the thread changed mid-run). null: the run uses _messages.
-  private _runMessages: Message[] | null = null;
-  private _state: unknown = null;
-  // Tracks the in-flight run so abortRun() can target it. Set by sendPrompt
-  // and cleared at RUN_FINISHED / RUN_ERROR.
-  private _currentRunId: string | null = null;
+  // The latest run: everything of one run on the wire. Replaced by sendPrompt, so nothing
+  // of a run is cleared by hand when the next one starts. The one a client starts with was
+  // never sent and is not in flight, so no event is put together in it.
+  private run: WireRun = new WireRun(null, []);
 
-  // Agent selection
-  private _availableAgents: AgentInfo[] = [];
-  private _defaultAgent: string | null = null;
-  private _selectedAgent: string | null = null;
-  private agentsChangeHandlers: Set<(agents: AgentInfo[], defaultAgent: string | null) => void> = new Set();
+  private serverInfoHandlers: Set<(info: ServerInfo) => void> = new Set();
 
   // Connection state handlers
   private connectionStateHandlers: Set<(connected: boolean) => void> = new Set();
 
   private toolResultHandlers: Set<ToolResultHandler> = new Set();
-
-  // Text message assembly
-  private _currentMessageId: string | null = null;
-  private _currentMessageContent: string = '';
-
-  // Assistant message assembly (for tracking full conversation history)
-  private _currentAssistantMessage: { id: string; role: 'assistant'; content: string } | null = null;
-  private _currentAssistantToolCalls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string }; encryptedValue?: string }> = [];
-  // Tool results collected during a turn, pushed to _messages in correct order at RUN_FINISHED
-  private _pendingToolResults: Message[] = [];
-
-  // Tool call assembly
-  private currentToolCalls: Map<string, {
-    name: string;
-    args: string;
-  }> = new Map();
-
-  // Reasoning/thinking assembly
-  private _currentReasoningBlocks: ReasoningPart[] = [];
-  private _currentReasoningBlockText: string = '';
-
-  // Feedback tracking
-  private _langfuseEnabled = false;
-  private langfuseConfigHandlers: Set<(enabled: boolean) => void> = new Set();
+  private runStepHandlers: Set<RunStepHandler> = new Set();
 
   /**
    * Creates a new UseAI client instance.
    *
    * @param target - The URL of the UseAI server, which is reached over Socket.IO, or a
    *   {@link UseAITransport} to reach it over something else.
+   * @param page - Where the client tools and the state come from. They are read each time a
+   *   run or a tool result is sent. Without it, runs go out with no client tools and no state.
    * @example
    * ```typescript
    * new UseAIClient('wss://your-server.com');
-   * new UseAIClient(new WebSocketTransport('wss://your-server.com'));
+   * new UseAIClient(new WebSocketTransport('wss://your-server.com'), {
+   *   tools: () => [{ name: 'addTodo', description: 'Add a todo', parameters: { type: 'object', properties: {} } }],
+   *   state: () => ({ context: 'Todo list: []' }),
+   * });
    * ```
    */
-  constructor(target: string | UseAITransport) {
+  constructor(target: string | UseAITransport, private readonly page: ClientPage = NO_PAGE) {
     this.transport = typeof target === 'string' ? new SocketIOTransport(target) : target;
   }
 
@@ -175,86 +211,81 @@ export class UseAIClient {
   }
 
   /**
-   * The agent list and the server config arrive as CUSTOM events. They update the
-   * client and are not forwarded to onEvent subscribers.
+   * The agent list and the server config arrive as CUSTOM events. They are about the
+   * server, not about a run: they go to the onServerInfo subscribers, and are not forwarded
+   * to onEvent subscribers.
    */
   private handleCustomEvent(event: CustomEvent): boolean {
+    let info: ServerInfo;
     if (event.name === 'agents') {
       const { agents, defaultAgent } = event.value as { agents: AgentInfo[]; defaultAgent: string };
-      logger.debug('[Client] Received available agents:', event.value);
-      this._availableAgents = agents;
-      this._defaultAgent = defaultAgent;
-      this.agentsChangeHandlers.forEach(handler => handler(agents, defaultAgent));
-      return true;
-    }
-    if (event.name === 'config') {
+      info = { agents, defaultAgent };
+    } else if (event.name === 'config') {
       const { langfuseEnabled } = event.value as { langfuseEnabled?: boolean };
-      logger.debug('[Client] Received server config:', event.value);
-      this._langfuseEnabled = langfuseEnabled ?? false;
-      this.langfuseConfigHandlers.forEach(handler => handler(this._langfuseEnabled));
-      return true;
+      info = { langfuseEnabled: langfuseEnabled ?? false };
+    } else {
+      return false;
     }
-    return false;
+    logger.debug('[Client] Received server info:', event.name, event.value);
+    this.serverInfoHandlers.forEach(handler => handler(info));
+    return true;
   }
 
   private handleEvent(event: AGUIEvent) {
     if (event.type === EventType.CUSTOM && this.handleCustomEvent(event as CustomEvent)) return;
 
+    // An event is about the run in flight, or about nothing. The server puts the run's id on
+    // every event of a run, and only an event that names the run in flight is put together
+    // and handed on. An event of another run (one that was aborted, or that ended) reaches
+    // nobody, and neither does one that arrives while no run is in flight.
+    // An event without a run id belongs to no run, so it reaches nobody either. The
+    // RUN_ERROR the server sends when it fails to handle a message such as `tool_result` is
+    // one: it does not end the run in flight (it can also come from a message that has
+    // nothing to do with a run, such as feedback).
+    const runId = (event as { runId?: string }).runId;
+    if (!this.run.inFlight || runId !== this.run.id) {
+      logger.debug('[Client] Dropping an event that is not of the run in flight:', event.type);
+      return;
+    }
+
     // Track assistant message lifecycle for conversation history
     if (event.type === EventType.RUN_STARTED) {
-      // Start of a new assistant response - initialize message
-      this._currentAssistantMessage = {
-        id: uuidv4(),
-        role: 'assistant' as const,
-        content: '',
-      };
-      this._currentAssistantToolCalls = [];
-      this._pendingToolResults = [];
-      this._currentReasoningBlocks = [];
-      this._currentReasoningBlockText = '';
-      // Documented invariant (see finalizeRun): the persistence helper reads
-      // _currentMessageContent until the next run starts. A tool-only step
-      // never emits TEXT_MESSAGE_START (which is what otherwise resets this),
-      // so clear it here to stop a prior run's text from leaking into an
-      // aborted tool-call step's persisted output.
-      this._currentMessageContent = '';
+      // Start of a new assistant response: a step with its assistant message, and nothing else.
+      this.run.step = newStep(true);
     }
 
     // Handle text message streaming
     if (event.type === EventType.TEXT_MESSAGE_START) {
-      const e = event as TextMessageStartEvent;
-      this._currentMessageId = e.messageId;
-      this._currentMessageContent = '';
+      this.run.step.text = '';
     } else if (event.type === EventType.TEXT_MESSAGE_CONTENT) {
       const e = event as TextMessageContentEvent;
-      this._currentMessageContent += e.delta;
+      this.run.step.text += e.delta;
     } else if (event.type === EventType.TEXT_MESSAGE_END) {
       // Message complete - store content in assistant message
-      if (this._currentAssistantMessage) {
-        this._currentAssistantMessage.content = this._currentMessageContent;
+      if (this.run.step.message) {
+        this.run.step.message.content = this.run.step.text;
       }
-      this._currentMessageId = null;
     }
 
     // Handle tool call streaming
     else if (event.type === EventType.TOOL_CALL_START) {
       const e = event as ToolCallStartEvent;
-      this.currentToolCalls.set(e.toolCallId, {
+      this.run.toolCalls.set(e.toolCallId, {
         name: e.toolCallName,
         args: '',
       });
     } else if (event.type === EventType.TOOL_CALL_ARGS) {
       const e = event as ToolCallArgsEvent;
-      const toolCall = this.currentToolCalls.get(e.toolCallId);
+      const toolCall = this.run.toolCalls.get(e.toolCallId);
       if (toolCall) {
         toolCall.args += e.delta;
       }
     } else if (event.type === EventType.TOOL_CALL_END) {
       // Tool call args complete - add to assistant message
       const e = event as ToolCallEndEvent;
-      const toolCall = this.currentToolCalls.get(e.toolCallId);
+      const toolCall = this.run.toolCalls.get(e.toolCallId);
       if (toolCall) {
-        this._currentAssistantToolCalls.push({
+        this.run.step.toolCalls.push({
           id: e.toolCallId,
           type: 'function',
           function: {
@@ -267,25 +298,25 @@ export class UseAIClient {
 
     // Handle reasoning events (AG-UI protocol)
     else if (event.type === EventType.REASONING_MESSAGE_START) {
-      this._currentReasoningBlockText = '';
+      this.run.step.reasoningText = '';
     } else if (event.type === EventType.REASONING_MESSAGE_CONTENT) {
       const e = event as ReasoningMessageContentEvent;
-      this._currentReasoningBlockText += e.delta;
+      this.run.step.reasoningText += e.delta;
     } else if (event.type === EventType.REASONING_MESSAGE_END) {
-      this._currentReasoningBlocks.push({
-        text: this._currentReasoningBlockText,
+      this.run.step.reasoningBlocks.push({
+        text: this.run.step.reasoningText,
       });
-      this._currentReasoningBlockText = '';
+      this.run.step.reasoningText = '';
     } else if (event.type === EventType.REASONING_ENCRYPTED_VALUE) {
       const e = event as ReasoningEncryptedValueEvent;
-      if (e.subtype === 'message' && this._currentReasoningBlocks.length > 0) {
+      if (e.subtype === 'message' && this.run.step.reasoningBlocks.length > 0) {
         // Attach encrypted value to the most recent reasoning block (Anthropic/OpenAI)
-        const lastBlock = this._currentReasoningBlocks[this._currentReasoningBlocks.length - 1];
+        const lastBlock = this.run.step.reasoningBlocks[this.run.step.reasoningBlocks.length - 1];
         lastBlock.encryptedValue = e.encryptedValue;
       } else if (e.subtype === 'tool-call' && e.entityId) {
         // Gemini: attach encrypted value (thoughtSignature) to the tool call.
         // entityId is the toolCallId for this subtype.
-        const tc = this._currentAssistantToolCalls.find(tc => tc.id === e.entityId);
+        const tc = this.run.step.toolCalls.find(tc => tc.id === e.entityId);
         if (tc) {
           tc.encryptedValue = e.encryptedValue;
         }
@@ -303,39 +334,37 @@ export class UseAIClient {
     // `{ rejected: true }`.
     else if (event.type === EventType.TOOL_CALL_RESULT) {
       const e = event as ToolCallResultEvent;
-      const alreadyTracked = this._pendingToolResults.some(
+      const alreadyTracked = this.run.step.toolResults.some(
         r => 'toolCallId' in r && r.toolCallId === e.toolCallId
       );
       if (!alreadyTracked) {
-        this.recordToolResult(this._pendingToolResults, e.toolCallId, e.content, e.messageId);
+        this.recordToolResult(this.run.step.toolResults, e.toolCallId, e.content, e.messageId);
       }
     }
 
     // Handle step completion - flush per-step messages if tool calls occurred
     else if (event.type === EventType.STEP_FINISHED) {
-      if (this._currentAssistantToolCalls.length > 0 && this._currentAssistantMessage) {
+      if (this.run.step.toolCalls.length > 0 && this.run.step.message) {
         // Create assistant message with text + toolCalls for this step
         // Attach reasoning parts collected during this step
-        const reasoningParts = this._currentReasoningBlocks.length > 0 ? [...this._currentReasoningBlocks] : undefined;
+        const reasoningParts = this.run.step.reasoningBlocks.length > 0 ? [...this.run.step.reasoningBlocks] : undefined;
         const assistantMsg: Message & { reasoningParts?: ReasoningPart[] } = {
-          id: this._currentAssistantMessage.id || uuidv4(),
+          id: this.run.step.message.id,
           role: 'assistant',
-          content: this._currentAssistantMessage.content || '',
-          toolCalls: [...this._currentAssistantToolCalls],
+          content: this.run.step.message.content || '',
+          toolCalls: [...this.run.step.toolCalls],
           ...(reasoningParts ? { reasoningParts } : {}),
         };
+        const stepStart = this.runMessages.length;
         this.runMessages.push(assistantMsg);
 
         // Push tool results for this step
-        this.runMessages.push(...this._pendingToolResults);
+        this.runMessages.push(...this.run.step.toolResults);
+        this.emitRunStep(stepStart);
 
-        // Reset for next step
-        this._currentAssistantMessage = { id: uuidv4(), role: 'assistant', content: '' };
-        this._currentAssistantToolCalls = [];
-        this._pendingToolResults = [];
-        this._currentReasoningBlocks = [];
-        // Clear so an abort before the next TEXT_MESSAGE_START doesn't duplicate this step's text.
-        this._currentMessageContent = '';
+        // The next step starts empty, so an abort before the next TEXT_MESSAGE_START
+        // doesn't duplicate this step's text.
+        this.run.step = { ...newStep(true), reasoningText: this.run.step.reasoningText };
       }
     }
 
@@ -344,10 +373,9 @@ export class UseAIClient {
       this.finalizeRun({ aborted: false });
     }
 
-    // Clear the in-flight run id once the run terminates (either way).
-    // RUN_ERROR is also used for user-initiated aborts (ErrorCode.ABORTED).
+    // The run is not in flight once it terminates (either way).
     if (event.type === EventType.RUN_FINISHED || event.type === EventType.RUN_ERROR) {
-      this._currentRunId = null;
+      this.run.inFlight = false;
     }
 
     // Notify all registered handlers
@@ -355,40 +383,14 @@ export class UseAIClient {
   }
 
   /**
-   * Registers available tools and optional state with the server.
-   * This updates the session state for future agent runs.
-   *
-   * @param tools - Array of tool definitions to register
-   * @param state - Optional state object to provide to the AI.
-   */
-  registerTools(tools: ToolDefinition[], state?: unknown) {
-    this._tools = tools;
-    // Only update state if explicitly provided to avoid overwriting state set by updateState
-    if (state !== undefined) {
-      this._state = state;
-    }
-  }
-
-  /**
-   * Updates the state without re-registering tools.
-   * Call this before sendPrompt to ensure the AI sees the latest UI state.
-   *
-   * @param state - The current state object to provide to the AI
-   */
-  updateState(state: unknown) {
-    this._state = state;
-  }
-
-  /**
-   * Sends a user prompt to the AI.
+   * Sends a user prompt to the AI, with the client tools and the state the page has now.
    *
    * @param prompt - The user's prompt/question (text part)
    * @param multimodalContent - Optional multimodal content (text, images, files)
    * @param forwardedProps - Optional props to forward to the server (e.g., telemetryMetadata, mcpHeaders).
    *                         Internally merged with other forwardedProps.
-   * @param target - Optional thread, history and agent of the run. Without it, the run uses the
-   *                 client's current thread, messages and selected agent. With it, the client's
-   *                 message buffer is updated only when `target.threadId` is the current thread.
+   * @param target - Thread, history and agent of the run. Without it, the run is a new thread
+   *                 with no history, for the server's default agent.
    */
   async sendPrompt(
     prompt: string,
@@ -413,41 +415,25 @@ export class UseAIClient {
       content: messageContent as string,
     };
 
-    let threadId: string;
-    let messages: Message[];
-    let agent: string | null;
-    if (target) {
-      threadId = target.threadId;
-      messages = [...target.messages, userMessage];
-      agent = target.agent;
-      if (target.threadId === this._threadId) {
-        this._messages = messages;
-        this._runMessages = null;
-      } else {
-        this._runMessages = messages;
-      }
-    } else {
-      this._messages.push(userMessage);
-      threadId = this.threadId; // Use getter to ensure non-null
-      messages = this._messages;
-      agent = this._selectedAgent;
-      this._runMessages = null;
-    }
+    const threadId = target?.threadId ?? uuidv4();
+    const messages = [...(target?.messages ?? []), userMessage];
+    const agent = target?.agent;
 
     // Create RunAgentInput
     const runId = uuidv4();
-    this._currentRunId = runId;
+    this.run = new WireRun(runId, messages);
+    const tools = this.page.tools();
     const runInput: RunAgentInput = {
       threadId,
       runId,
       messages,
-      tools: this._tools.map(t => ({
+      tools: tools.map(t => ({
         name: t.name,
         description: t.description,
         parameters: t.parameters,
         annotations: t.annotations,
       })),
-      state: this._state,
+      state: this.page.state(),
       context: [],
       forwardedProps: {
         ...(agent ? { agent } : {}),
@@ -455,8 +441,7 @@ export class UseAIClient {
       },
     };
 
-    this._runTools = new Map();
-    this.rememberRunTools();
+    this.rememberRunTools(tools);
     this.send({
       type: 'run_agent',
       data: runInput,
@@ -464,18 +449,15 @@ export class UseAIClient {
   }
 
   /**
-   * Sends the result of a tool execution back to the server.
+   * Sends the result of a tool execution back to the server, with the client tools and the
+   * state the page has now: a tool may have changed either (navigation mounts other
+   * components, say).
    *
    * @param toolCallId - The ID of the tool call being responded to
    * @param result - The result returned by the tool execution
-   * @param state - Optional updated state to send back to the AI
    */
-  sendToolResponse(toolCallId: string, result: unknown, state?: unknown) {
-    // Update session state if provided
-    if (state !== undefined) {
-      this._state = state;
-    }
-
+  sendToolResponse(toolCallId: string, result: unknown) {
+    const tools = this.page.tools();
     const toolResultMessage: ToolResultMessage = {
       type: 'tool_result',
       data: {
@@ -488,40 +470,38 @@ export class UseAIClient {
         // use-ai extension: include current tools and state for mid-run updates
         // (e.g., when navigation causes new components to mount)
         forwardedProps: {
-          tools: this._tools,
-          state: this._state,
+          tools,
+          state: this.page.state(),
         },
       },
     };
 
-    // Collect tool result for deferred push at RUN_FINISHED (ensures correct
+    // Collect tool result for the push at STEP_FINISHED (ensures correct
     // API ordering: assistant(toolCalls) → tool results → assistant(text))
-    this.recordToolResult(this._pendingToolResults, toolCallId, toolResultMessage.data.content, toolResultMessage.data.messageId);
+    this.recordToolResult(this.run.step.toolResults, toolCallId, toolResultMessage.data.content, toolResultMessage.data.messageId);
 
-    this.rememberRunTools();
+    this.rememberRunTools(tools);
     this.send(toolResultMessage);
   }
 
   /**
-   * Aborts the in-flight run, if any.
-   * Sends an `abort_run` message to the server which cancels the AI stream
-   * and rejects any pending tool/approval waits. The server then emits
-   * `RUN_ERROR` with `ErrorCode.ABORTED`, which the client handles by
-   * persisting the partial response.
-   *
-   * No-op when no run is in flight.
+   * Aborts the run in flight on the server, if any: the one instruction that ends a run
+   * there from the page. Sends `abort_run`, so the server cancels the AI stream and its pending tool and approval
+   * waits, and takes nothing more from the run, not even its ending. The user's stop calls
+   * `finalizeRun({ aborted: true })` first, to keep what the run produced.
    */
   abortRun(): void {
-    const runId = this._currentRunId;
+    const runId = this.currentRunId;
     if (!runId) return;
     this.send({
       type: 'abort_run',
       data: { runId },
     });
+    this.run.inFlight = false;
   }
 
   /**
-   * Flushes the final in-progress step into `_messages` when a run terminates.
+   * Flushes the final in-progress step into `runMessages` when a run terminates.
    *
    * Only two terminations reach here. Truncation (maxOutputTokens / finish
    * reason 'length') and tool-execution errors never do — the server absorbs
@@ -530,11 +510,11 @@ export class UseAIClient {
    * going. So the dispatch is binary:
    *  - `aborted: false` (RUN_FINISHED): every tool-call step was already flushed
    *    at STEP_FINISHED, so the in-progress step is always text-only.
-   *  - `aborted: true` (RUN_ERROR / ABORTED): the run may have been cut
+   *  - `aborted: true` (the user stopped the run): the run may have been cut
    *    mid-tool-call or mid-reasoning, so extra repair is needed.
    *
    * After this returns, `currentMessageContent` and `currentReasoningBlocks`
-   * remain readable for the persistence helper. The next RUN_STARTED clears them.
+   * remain readable for the persistence helper, until the next run is sent.
    */
   finalizeRun(opts: { aborted: boolean }): void {
     if (opts.aborted) {
@@ -550,31 +530,26 @@ export class UseAIClient {
    * trailing assistant text with its reasoning.
    */
   private finalizeCompletedRun(): void {
-    // Mid-stream-truncated reasoning never gets REASONING_MESSAGE_END, so clear
-    // the partial buffer to keep it from leaking into the next run.
-    this._currentReasoningBlockText = '';
+    if (!this.run.step.message) return;
 
-    if (!this._currentAssistantMessage) return;
-
-    if (this._currentMessageContent) {
-      const stepReasoning = this._currentReasoningBlocks.length > 0
-        ? [...this._currentReasoningBlocks]
+    if (this.run.step.text) {
+      const stepReasoning = this.run.step.reasoningBlocks.length > 0
+        ? [...this.run.step.reasoningBlocks]
         : undefined;
       this.runMessages.push({
-        id: this._currentAssistantMessage.id || uuidv4(),
+        id: this.run.step.message.id,
         role: 'assistant',
-        content: this._currentMessageContent,
+        content: this.run.step.text,
         ...(stepReasoning ? { reasoningParts: stepReasoning } : {}),
       });
     }
 
-    this._currentAssistantMessage = null;
-    this._currentAssistantToolCalls = [];
-    this._pendingToolResults = [];
+    // What stays readable for the persistence helper: the text and its reasoning.
+    this.run.step = { ...newStep(false), text: this.run.step.text, reasoningBlocks: this.run.step.reasoningBlocks };
   }
 
   /**
-   * User-initiated abort (RUN_ERROR / ABORTED).
+   * The user stopped the run. Called before `abortRun()`, with what has arrived so far.
    *
    * Drops the in-progress step's reasoning blocks. A block gets its encrypted
    * signature on REASONING_ENCRYPTED_VALUE, which arrives after
@@ -585,53 +560,52 @@ export class UseAIClient {
    * reasoningParts.
    */
   private finalizeAbortedRun(): void {
-    this._currentReasoningBlocks = [];
-    this._currentReasoningBlockText = '';
-
-    if (!this._currentAssistantMessage) return;
+    if (!this.run.step.message) return;
 
     // Aborted mid-tool-call: emit a single assistant with partial text +
     // toolCalls, flush received tool_results, and synthesize `{ aborted: true }`
     // results for any tool_use blocks that never got a client response — else
     // the next sendPrompt produces an invalid Anthropic API payload.
-    if (this._currentAssistantToolCalls.length > 0) {
+    if (this.run.step.toolCalls.length > 0) {
+      const stepStart = this.runMessages.length;
       this.runMessages.push({
-        id: this._currentAssistantMessage.id || uuidv4(),
+        id: this.run.step.message.id,
         role: 'assistant',
-        content: this._currentMessageContent || '',
-        toolCalls: [...this._currentAssistantToolCalls],
+        content: this.run.step.text || '',
+        toolCalls: [...this.run.step.toolCalls],
       });
 
-      this.runMessages.push(...this._pendingToolResults);
+      this.runMessages.push(...this.run.step.toolResults);
 
       const respondedIds = new Set(
-        this._pendingToolResults
+        this.run.step.toolResults
           .map(m => ('toolCallId' in m ? m.toolCallId : undefined))
           .filter((id): id is string => typeof id === 'string')
       );
-      for (const tc of this._currentAssistantToolCalls) {
+      for (const tc of this.run.step.toolCalls) {
         if (!respondedIds.has(tc.id)) {
           this.recordToolResult(this.runMessages, tc.id, JSON.stringify({ aborted: true, reason: 'Cancelled by user before tool finished' }));
         }
       }
+      this.emitRunStep(stepStart);
 
       // The partial text now lives on the tool-call assistant above; clear it
-      // so the persistence helper falls back to the ABORTED string instead of
-      // saving the text twice.
-      this._currentMessageContent = '';
-    } else if (this._currentMessageContent) {
+      // so the persistence helper saves the notice only instead of saving the
+      // text twice.
+      this.run.step.text = '';
+    } else if (this.run.step.text) {
       // Aborted mid-text (no tools in flight): push the partial text. Leave
-      // `_currentMessageContent` populated so the persistence helper can read it.
+      // the step's text populated so the persistence helper can read it.
       this.runMessages.push({
-        id: this._currentAssistantMessage.id || uuidv4(),
+        id: this.run.step.message.id,
         role: 'assistant',
-        content: this._currentMessageContent,
+        content: this.run.step.text,
       });
     }
 
-    this._currentAssistantMessage = null;
-    this._currentAssistantToolCalls = [];
-    this._pendingToolResults = [];
+    // What stays readable for the persistence helper: the text that was not saved with a
+    // step. The step's reasoning is dropped with it.
+    this.run.step = { ...newStep(false), text: this.run.step.text };
   }
 
   /**
@@ -664,7 +638,7 @@ export class UseAIClient {
     // later and is skipped as already tracked.
     // (Approved tools get their result tracked via sendToolResponse after execution.)
     if (!approved) {
-      this.recordToolResult(this._pendingToolResults, toolCallId, JSON.stringify({ rejected: true, reason: reason || 'User rejected tool execution' }));
+      this.recordToolResult(this.run.step.toolResults, toolCallId, JSON.stringify({ rejected: true, reason: reason || 'User rejected tool execution' }));
     }
 
     this.send(message);
@@ -679,7 +653,7 @@ export class UseAIClient {
    * @returns Object with tool name and accumulated arguments, or undefined if not found
    */
   getToolCallData(toolCallId: string): { name: string; args: string } | undefined {
-    return this.currentToolCalls.get(toolCallId);
+    return this.run.toolCalls.get(toolCallId);
   }
 
   /**
@@ -693,13 +667,13 @@ export class UseAIClient {
    * @returns The tool definition as last sent, or undefined
    */
   getRunTool(name: string): ToolDefinition | undefined {
-    return this._runTools.get(name);
+    return this.run.tools.get(name);
   }
 
-  /** Adds the client tools that go to the server now (`_tools`) to the current run's tools. */
-  private rememberRunTools(): void {
-    for (const tool of this._tools) {
-      this._runTools.set(tool.name, tool);
+  /** Adds the client tools that go to the server now to the current run's tools. */
+  private rememberRunTools(tools: ToolDefinition[]): void {
+    for (const tool of tools) {
+      this.run.tools.set(tool.name, tool);
     }
   }
 
@@ -715,21 +689,6 @@ export class UseAIClient {
     return () => {
       this.eventHandlers.delete(id);
     };
-  }
-
-  /**
-   * Helper method to listen for text message content.
-   * Aggregates TEXT_MESSAGE_CONTENT events and calls handler with complete messages.
-   *
-   * @param handler - Callback function to handle complete text messages
-   * @returns Cleanup function
-   */
-  onTextMessage(handler: MessageHandler): () => void {
-    return this.onEvent('text-message-handler', (event) => {
-      if (event.type === EventType.TEXT_MESSAGE_END && this._currentMessageContent) {
-        handler(this._currentMessageContent);
-      }
-    });
   }
 
   /**
@@ -755,6 +714,32 @@ export class UseAIClient {
   }
 
   /**
+   * Listens for the steps the run finishes: each time an assistant message with tool calls
+   * and the results of those calls enter `runMessages`. Also for the step an aborted run
+   * was in, with the results the client writes for the calls that never returned.
+   *
+   * @returns Cleanup function
+   */
+  onRunStep(handler: RunStepHandler): () => void {
+    this.runStepHandlers.add(handler);
+    return () => {
+      this.runStepHandlers.delete(handler);
+    };
+  }
+
+  /** Tells the `onRunStep` handlers the messages that entered `runMessages` from `start` on. */
+  private emitRunStep(start: number): void {
+    const messages = this.runMessages.slice(start);
+    for (const handler of this.runStepHandlers) {
+      try {
+        handler(messages);
+      } catch (error) {
+        console.error('[UseAI] onRunStep handler threw:', error);
+      }
+    }
+  }
+
+  /**
    * Writes a tool call's result into the history being built (`target`) and
    * tells the `onToolResult` handlers. Every result the history keeps goes
    * through here, so the handlers see exactly what is saved.
@@ -773,216 +758,68 @@ export class UseAIClient {
   }
 
   /**
-   * Helper method to listen for tool call requests.
-   * Aggregates TOOL_CALL_* events and calls handler with complete tool calls.
-   *
-   * @param handler - Callback function to handle tool calls
-   * @returns Cleanup function
-   */
-  onToolCall(handler: ToolCallHandler): () => void {
-    return this.onEvent('tool-call-handler', (event) => {
-      if (event.type === EventType.TOOL_CALL_END) {
-        const e = event as ToolCallEndEvent;
-        const toolCall = this.currentToolCalls.get(e.toolCallId);
-        if (toolCall) {
-          try {
-            const args = JSON.parse(toolCall.args);
-            handler(e.toolCallId, toolCall.name, args);
-            this.currentToolCalls.delete(e.toolCallId);
-          } catch (error) {
-            // A JSON parse error message can quote the arguments, so it is a debug log only.
-            console.error(`[UseAI] Failed to parse arguments for tool call ${e.toolCallId}`);
-            logger.debug('[UseAI] Tool call argument parse error:', error);
-          }
-        }
-      }
-    });
-  }
-
-  /**
    * Gets the current accumulated message content (useful during streaming).
    */
   get currentMessageContent(): string {
-    return this._currentMessageContent;
+    return this.run.step.text;
   }
 
   /**
    * Gets the runId of the in-flight run, or null when no run is active.
    */
   get currentRunId(): string | null {
-    return this._currentRunId;
+    return this.run.inFlight ? this.run.id : null;
   }
 
   /**
    * Gets the current reasoning blocks collected during the current run.
    */
   get currentReasoningBlocks(): ReasoningPart[] {
-    return this._currentReasoningBlocks;
+    return this.run.step.reasoningBlocks;
   }
 
   /**
-   * Gets the current thread ID for this session.
-   * Generates a new one if not set.
-   */
-  get threadId(): string {
-    if (!this._threadId) {
-      this._threadId = uuidv4();
-    }
-    return this._threadId;
-  }
-
-  /**
-   * Gets the current conversation messages.
-   */
-  get messages(): Message[] {
-    return this._messages;
-  }
-
-  /**
-   * Gets the message history of the latest run: the history it was sent with, plus the turn
-   * messages added as it streams. Same as {@link messages} unless the run belongs to a thread
-   * other than the current one.
+   * Gets the messages of the latest run: the history it was sent with, plus the turn
+   * messages added as it streams.
    */
   get runMessages(): Message[] {
-    return this._runMessages ?? this._messages;
+    return this.run.messages;
   }
 
   /**
-   * Gets the current state.
-   */
-  get state(): unknown {
-    return this._state;
-  }
-
-  /**
-   * Gets the list of available agents from the server.
-   */
-  get availableAgents(): AgentInfo[] {
-    return this._availableAgents;
-  }
-
-  /**
-   * Gets the default agent ID from the server.
-   */
-  get defaultAgent(): string | null {
-    return this._defaultAgent;
-  }
-
-  /**
-   * Gets the currently selected agent ID.
-   * Returns null if using server default.
-   */
-  get selectedAgent(): string | null {
-    return this._selectedAgent;
-  }
-
-  /**
-   * Gets the effective agent ID (selected or default).
-   */
-  get currentAgent(): string | null {
-    return this._selectedAgent ?? this._defaultAgent;
-  }
-
-  /**
-   * Sets the agent to use for requests.
-   * Pass null to use the server default.
+   * Listens for what the server says about itself: its agents and whether it takes
+   * feedback. The server says both each time a connection opens. Nothing is kept here, so a
+   * handler hears only what arrives after it was added.
    *
-   * @param agentId - The agent ID to use, or null for server default
-   */
-  setAgent(agentId: string | null) {
-    this._selectedAgent = agentId;
-    logger.debug('[Client] Agent set to:', agentId ?? 'server default');
-  }
-
-  /**
-   * Subscribes to agent changes (when server sends available agents).
-   *
-   * @param handler - Callback function receiving agents list and default agent
+   * @example
+   * ```ts
+   * client.onServerInfo((info) => {
+   *   if ('agents' in info) console.log(info.agents, info.defaultAgent);
+   *   else console.log(info.langfuseEnabled);
+   * });
+   * ```
    * @returns Cleanup function to unsubscribe
    */
-  onAgentsChange(handler: (agents: AgentInfo[], defaultAgent: string | null) => void): () => void {
-    this.agentsChangeHandlers.add(handler);
-    // Immediately call with current values if available
-    if (this._availableAgents.length > 0) {
-      handler(this._availableAgents, this._defaultAgent);
-    }
+  onServerInfo(handler: (info: ServerInfo) => void): () => void {
+    this.serverInfoHandlers.add(handler);
     return () => {
-      this.agentsChangeHandlers.delete(handler);
+      this.serverInfoHandlers.delete(handler);
     };
   }
 
   /**
-   * Subscribes to connection state changes.
-   * This is called on both initial connection and reconnection.
+   * Subscribes to connection state changes: the connection opened (also after a
+   * reconnection), or was lost. The handler hears changes only; `isConnected()` has the
+   * state at any moment.
    *
    * @param handler - Callback function receiving connection state (true = connected, false = disconnected)
    * @returns Cleanup function to unsubscribe
    */
   onConnectionStateChange(handler: (connected: boolean) => void): () => void {
     this.connectionStateHandlers.add(handler);
-    // Immediately call with current state
-    handler(this.isConnected());
     return () => {
       this.connectionStateHandlers.delete(handler);
     };
-  }
-
-  /**
-   * Sets the thread ID for this session.
-   * When the thread ID changes, conversation state is cleared to prevent history bleeding.
-   * A run still in flight keeps its own state and messages, so its tool calls still execute
-   * and its turn is not added to the new thread.
-   * Use this when switching between different chat conversations.
-   *
-   * @param threadId - The thread/chat ID to use (typically the chatId)
-   */
-  setThreadId(threadId: string) {
-    if (this._threadId !== threadId) {
-      logger.debug('[Client] ThreadId changed, clearing conversation state', {
-        oldThreadId: this._threadId,
-        newThreadId: threadId,
-      });
-
-      // Clear conversation state when switching threads
-      if (this._currentRunId) {
-        this._runMessages ??= this._messages;
-      } else {
-        this._currentMessageContent = '';
-        this._currentMessageId = null;
-        this.currentToolCalls.clear();
-        this._currentAssistantMessage = null;
-        this._currentAssistantToolCalls = [];
-      }
-      this._messages = [];
-    }
-    this._threadId = threadId;
-  }
-
-  /**
-   * Loads messages into the conversation history (for resuming from storage).
-   * @param messages - Array of messages to load
-   */
-  loadMessages(messages: Message[]) {
-    this._messages = messages;
-  }
-
-  /**
-   * Clears the conversation history and resets the thread.
-   * A run still in flight keeps its own state and messages, as with {@link setThreadId}.
-   */
-  clearConversation() {
-    if (this._currentRunId) {
-      this._runMessages ??= this._messages;
-    } else {
-      this._currentMessageContent = '';
-      this._currentMessageId = null;
-      this.currentToolCalls.clear();
-      this._currentAssistantMessage = null;
-      this._currentAssistantToolCalls = [];
-      this._pendingToolResults = [];
-    }
-    this._messages = [];
-    this._threadId = null;
   }
 
   send(message: UseAIClientMessage) {
@@ -1012,36 +849,18 @@ export class UseAIClient {
   }
 
   /**
-   * Subscribes to Langfuse config changes.
-   *
-   * @param handler - Callback function receiving langfuse enabled status
-   * @returns Cleanup function to unsubscribe
-   */
-  onLangfuseConfigChange(handler: (enabled: boolean) => void): () => void {
-    this.langfuseConfigHandlers.add(handler);
-    // Immediately call with current value
-    handler(this._langfuseEnabled);
-    return () => {
-      this.langfuseConfigHandlers.delete(handler);
-    };
-  }
-
-  /**
    * Submits feedback for an assistant message.
-   * Sends feedback to the server, which forwards it to Langfuse.
+   * Sends feedback to the server, which forwards it to Langfuse. Whether the server takes
+   * feedback (the `langfuseEnabled` of `onServerInfo`) is for the caller to check: the client
+   * does not keep it.
    *
    * @param messageId - The client-side message ID
-   * @param traceId - The Langfuse trace ID (runId from RUN_FINISHED)
+   * @param traceId - The Langfuse trace ID (`traceId` of RUN_FINISHED)
    * @param feedback - 'upvote' for positive, 'downvote' for negative, null to remove
    */
   submitFeedback(messageId: string, traceId: string, feedback: FeedbackValue): void {
     if (!this.transport.connected) {
       console.warn('[UseAI] Cannot submit feedback: not connected');
-      return;
-    }
-
-    if (!this._langfuseEnabled) {
-      console.warn('[UseAI] Cannot submit feedback: Langfuse not enabled on server');
       return;
     }
 

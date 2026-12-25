@@ -2,9 +2,9 @@ import type React from 'react';
 import type { AgentInfo, FeedbackValue, ToolAnnotations } from '../../types';
 import type { Chat, PersistedMessage } from '../../providers/chatRepository/types';
 import type { FileAttachment, FileProcessingState } from '../../fileUpload/types';
-import type { ChatStreamingPart, ExecutingToolDisplay } from '../../hooks/useServerEvents';
+import type { ChatStreamingPart, ExecutingToolDisplay } from '../../providers/chat/runStream';
 import type { SubmitMode } from '../../utils/keyboard';
-import type { ModifiedToolArgs } from '../../hooks/useToolSystem';
+import type { ModifiedToolArgs } from '../../providers/chat/runToolCalls';
 
 /** A tool call that is waiting for user approval. */
 export interface ChatToolApproval {
@@ -46,7 +46,13 @@ export interface ChatHeaderSlotProps extends ChatSlotProps {
 
 export interface ChatEmptyStateSlotProps extends ChatSlotProps {
   suggestions: string[];
+  /** Whether the client is connected to the server. */
   connected: boolean;
+  /**
+   * Whether a message can be sent now: a chat is open and no other chat is being opened.
+   * A suggestion selected otherwise is not sent.
+   */
+  chatAcceptsMessages: boolean;
   loading: boolean;
   onSelectSuggestion: (suggestion: string) => void;
 }
@@ -130,18 +136,24 @@ export interface ChatPendingIndicatorSlotProps extends ChatSlotProps {
 
 export interface ChatComposerSlotProps extends ChatSlotProps {
   input: string;
+  /** Whether the client is connected to the server. */
   connected: boolean;
+  /**
+   * Whether a message can be sent now: a chat is open and no other chat is being opened.
+   * The built-in composer disables its input while this or `connected` is false.
+   */
+  chatAcceptsMessages: boolean;
   loading: boolean;
   placeholder: string;
   canSend: boolean;
-  canAbort: boolean;
+  canStop: boolean;
   attachments: FileAttachment[];
   fileUploadEnabled: boolean;
   fileError: string | null;
   pendingApprovals: ChatToolApproval[];
   onInputChange: (value: string) => void;
   onSend: () => void;
-  onAbort?: () => void;
+  onStop?: () => void;
   onOpenFilePicker: () => void;
   onRemoveAttachment: (attachmentId: string) => void;
   /**

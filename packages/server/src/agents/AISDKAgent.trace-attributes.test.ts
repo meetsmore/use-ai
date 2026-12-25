@@ -8,7 +8,7 @@ import { simulateReadableStream } from 'ai';
 import { v4 as uuidv4 } from 'uuid';
 import { AISDKAgent } from './AISDKAgent';
 import type { AgentInput } from './types';
-import { _createLangfuseSpanProcessor, _createTraceIdCaptureProcessor, langfuse, popTraceIdForRun, USE_AI_TRACER_NAME, type SpanProcessor } from '../instrumentation';
+import { _createLangfuseSpanProcessor, langfuse, USE_AI_TRACER_NAME, type SpanProcessor } from '../instrumentation';
 import { startRunSpan } from '../telemetry';
 
 /**
@@ -50,14 +50,12 @@ function createInput(telemetryMetadata: Record<string, unknown>): AgentInput {
     session: {
       socket: {} as never,
       clientId: 'client-1',
-      threadId: 'thread-1',
-      tools: [],
-      state: null,
       pendingToolCalls: new Map(),
       pendingToolApprovals: new Map(),
       ipAddress: '127.0.0.1',
     },
     runId,
+    threadId: 'thread-1',
     abortSignal: new AbortController().signal,
     messages: [{ role: 'user', content: 'Hello' }],
     tools: [],
@@ -82,7 +80,7 @@ describe('AISDKAgent trace-level attributes', () => {
   beforeEach(() => {
     exporter = new InMemorySpanExporter();
     provider = new BasicTracerProvider({
-      spanProcessors: [_createTraceIdCaptureProcessor(), _createLangfuseSpanProcessor({ exporter }), tagFromMetadataProcessor],
+      spanProcessors: [_createLangfuseSpanProcessor({ exporter }), tagFromMetadataProcessor],
     });
     trace.disable();
     otelContext.disable();
@@ -117,6 +115,67 @@ describe('AISDKAgent trace-level attributes', () => {
       expect({ span: span.name, tags: span.attributes[A.TRACE_TAGS] })
         .toEqual({ span: span.name, tags: ['Proone', 'tenant:acme'] });
     }
+  });
+
+  test('a run stopped mid-answer has what it had answered on the run span', async () => {
+    // The AI SDK does not end the span of a model call that is stopped, so it is not exported.
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunkDelayInMs: 20,
+          chunks: [
+            { type: 'text-start', id: 'text-1' },
+            { type: 'text-delta', id: 'text-1', delta: 'Bread is' },
+            { type: 'text-delta', id: 'text-1', delta: ' old' },
+            { type: 'text-delta', id: 'text-1', delta: ' and good' },
+            { type: 'text-end', id: 'text-1' },
+            { type: 'finish', finishReason: 'stop' as const, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } },
+          ],
+        }),
+      }),
+    });
+    const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model }) } });
+    const controller = new AbortController();
+
+    const result = await agent.run({ ...createInput({}), abortSignal: controller.signal }, {
+      emit: (event) => { if (event.type === 'TEXT_MESSAGE_CONTENT') controller.abort(); },
+    });
+    await provider.forceFlush();
+
+    expect(result).toMatchObject({ success: false, error: 'Run aborted' });
+    const root = exporter.getFinishedSpans().find(s => s.name === 'use-ai.agent.run')!;
+    expect(root.attributes[A.OBSERVATION_OUTPUT]).toBe('Bread is');
+  });
+
+  test('RUN_FINISHED carries the trace id of the run span', async () => {
+    const agent = new AISDKAgent({ hooks: { loadConfig: () => ({ model: createModel() }) } });
+    const events: Array<{ type: string; runId?: string; traceId?: string }> = [];
+    const input = createInput({});
+
+    await agent.run(input, { emit: (event) => { events.push(event as { type: string }); } });
+    await provider.forceFlush();
+
+    const root = exporter.getFinishedSpans().find(s => s.name === 'use-ai.agent.run')!;
+    const finished = events.find(e => e.type === 'RUN_FINISHED');
+    expect(finished?.traceId).toBe(root.spanContext().traceId);
+    // RUN_STARTED has it too: the page needs it for a run that does not finish.
+    expect(events.find(e => e.type === 'RUN_STARTED')?.traceId).toBe(root.spanContext().traceId);
+    // `runId` is the run's id, never the trace id.
+    expect(finished?.runId).toBe(input.runId);
+  });
+
+  test('two runs with the same run id each get the trace id of their own span', async () => {
+    // Run ids come from clients, so they can repeat across connections.
+    const first = startRunSpan({ runId: 'same-run-id', sessionId: 'client-1' });
+    const second = startRunSpan({ runId: 'same-run-id', sessionId: 'client-2' });
+    const traceIds = [first.traceId, second.traceId];
+    first.end();
+    second.end();
+    await provider.forceFlush();
+
+    const spanTraceIds = exporter.getFinishedSpans().filter(s => s.name === 'use-ai.agent.run').map(s => s.spanContext().traceId);
+    expect(new Set(spanTraceIds).size).toBe(2);
+    expect(traceIds).toEqual(spanTraceIds);
   });
 
   test('telemetryMetadata does not override the run span session id fallback', async () => {
@@ -182,14 +241,6 @@ describe('AISDKAgent trace-level attributes', () => {
         expect({ span: span.name, ipAddress: span.attributes['ai.telemetry.metadata.ipAddress'] })
           .toEqual({ span: span.name, ipAddress: undefined });
       }
-    });
-
-    test('a client runId leaves no trace id entry behind after the run', async () => {
-      const input = createInput(spoofed);
-      await runSpans(input);
-
-      expect(popTraceIdForRun('spoofed-run')).toBeUndefined();
-      expect(popTraceIdForRun(input.runId)).toBeUndefined();
     });
 
     test('client keys the server does not set on spans (errorCode, messageCount) are kept', async () => {

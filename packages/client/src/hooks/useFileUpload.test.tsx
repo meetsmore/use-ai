@@ -1,6 +1,6 @@
 import { renderHook, act } from '@testing-library/react';
 import { useFileUpload } from './useFileUpload';
-import { clearTransformationCache } from '../fileUpload/processAttachments';
+import { getTransformedContent, type TransformationCache, type TransformFiles } from '../fileUpload/processAttachments';
 import type { FileTransformer } from '../fileUpload/types';
 
 // Mock getCurrentChat for all tests
@@ -344,7 +344,9 @@ describe('useFileUpload', () => {
     });
 
     it('uses cache when the same file is added multiple times', async () => {
-      clearTransformationCache();
+      const cache: TransformationCache = new Map();
+      const transformFiles: TransformFiles = (files, transformer, context, onProgress) =>
+        getTransformedContent(files, transformer, context, onProgress, cache);
 
       let transformCallCount = 0;
       const mockTransformer: FileTransformer = {
@@ -359,7 +361,7 @@ describe('useFileUpload', () => {
         transformers: { 'application/pdf': mockTransformer },
       };
 
-      const { result } = renderHook(() => useFileUpload({ getCurrentChat: mockGetCurrentChat, config: configWithTransformer }));
+      const { result } = renderHook(() => useFileUpload({ getCurrentChat: mockGetCurrentChat, config: configWithTransformer, transformFiles }));
 
       // Create a file with fixed lastModified to ensure cache key consistency
       const mockFile = new File(['test content'], 'test.pdf', {

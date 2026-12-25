@@ -4,7 +4,7 @@ import type { ClientSession } from '../agents/types';
 
 /**
  * Context provided to server tool execute functions.
- * Gives tools access to session state and run metadata.
+ * Gives tools access to the session, the run's state and run metadata.
  */
 export interface ServerToolContext {
   /** The client session that triggered the tool call */
@@ -15,7 +15,7 @@ export interface ServerToolContext {
   runId: string;
   /** Unique identifier for this specific tool call */
   toolCallId: string;
-  /** Abort signal of this run. Aborted by `abort_run` or when the client disconnects. */
+  /** Abort signal of this run. Aborted by `abort_run`, when the client disconnects, and when the run ends. */
   abortSignal?: AbortSignal;
   /**
    * Request user approval during tool execution.

@@ -38,14 +38,28 @@ export interface ProcessAttachmentsConfig {
   transformers?: FileTransformerMap;
   /** Called when a file's processing state changes */
   onFileProgress?: (fileId: string, state: FileProcessingState) => void;
+  /** Where transformer results are kept. Without one, every call runs the transformer. */
+  cache?: TransformationCache;
 }
 
 /**
  * In-memory cache for transformed file content.
  * Keyed by a SHA-256 hash of the file group identity, which includes a
  * SHA-256 hash of each file's bytes.
+ *
+ * There is no cache of the module: whoever wants results kept makes one and passes it, and
+ * the results are gone with it. The provider's is in its `RepositoryScope`, so it ends with
+ * the chat repository it was filled under.
  */
-const transformationCache = new Map<string, string[]>();
+export type TransformationCache = Map<string, string[]>;
+
+/** Runs a transformer for a group of files. See {@link getTransformedContent}. */
+export type TransformFiles = (
+  files: File[],
+  transformer: FileTransformer,
+  context: FileTransformerContext,
+  onProgress?: (progress: number) => void,
+) => Promise<string[]>;
 
 /**
  * Hash bytes with SHA-256 and return a lowercase hex string.
@@ -84,34 +98,39 @@ async function hashGroupCacheKey(files: File[]): Promise<string> {
 }
 
 /**
- * Get transformed content for files, using cache when possible.
+ * Get transformed content for files, using `cache` when one is given.
  * Results are cached per group (same set of files in the same order = cache hit).
  *
  * @param files - The files to transform (must all belong to the same transformer)
  * @param transformer - The transformer to use
  * @param context - Context for the transformer (including current chat)
  * @param onProgress - Optional progress callback (0-100)
+ * @param cache - Where results are looked up and kept. Without one the transformer always runs.
  * @returns Transformer results (one or more strings, depending on the transformer)
  */
 export async function getTransformedContent(
   files: File[],
   transformer: FileTransformer,
   context: FileTransformerContext,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  cache?: TransformationCache,
 ): Promise<string[]> {
   if (files.length === 0) {
     return [];
   }
+  if (!cache) {
+    return transformer.transform(files, context, onProgress);
+  }
 
   const cacheKey = await hashGroupCacheKey(files);
-  const cached = transformationCache.get(cacheKey);
+  const cached = cache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
   const results = await transformer.transform(files, context, onProgress);
 
-  transformationCache.set(cacheKey, results);
+  cache.set(cacheKey, results);
 
   return results;
 }
@@ -186,7 +205,7 @@ export async function processAttachments(
   attachments: FileAttachment[],
   config: ProcessAttachmentsConfig
 ): Promise<MultimodalContent[]> {
-  const { getCurrentChat, backend = new EmbedFileUploadBackend(), transformers = {}, onFileProgress } = config;
+  const { getCurrentChat, backend = new EmbedFileUploadBackend(), transformers = {}, onFileProgress, cache } = config;
   const contentParts: MultimodalContent[] = [];
 
   // Get current chat once for all transformers
@@ -222,7 +241,8 @@ export async function processAttachments(
         context,
         (progress) => {
           groupAttachments.forEach((a) => onFileProgress?.(a.id, { status: 'processing', progress }));
-        }
+        },
+        cache,
       );
 
       // Build content parts from transformer results and notify completion
@@ -245,12 +265,4 @@ export async function processAttachments(
   }
 
   return contentParts;
-}
-
-/**
- * Clear the transformation cache.
- * Useful for testing or when memory needs to be freed.
- */
-export function clearTransformationCache(): void {
-  transformationCache.clear();
 }

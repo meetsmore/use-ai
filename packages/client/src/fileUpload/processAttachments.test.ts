@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
-import { processAttachments, clearTransformationCache } from './processAttachments';
+import { processAttachments, type TransformationCache } from './processAttachments';
 import type { FileAttachment, FileTransformer, FileProcessingState, FileUploadBackend } from './types';
 
 // Mock backend that works in Node/Bun environment (no FileReader needed)
@@ -28,11 +28,12 @@ const mockBackend = new MockFileUploadBackend();
 
 // Default getCurrentChat for tests (no chat needed for unit tests)
 const testGetCurrentChat = async () => null;
+let cache: TransformationCache = new Map();
 
 describe('processAttachments', () => {
   beforeEach(() => {
     // Clear transformation cache before each test
-    clearTransformationCache();
+    cache = new Map();
   });
 
   describe('without transformers', () => {
@@ -183,7 +184,7 @@ describe('processAttachments', () => {
 
       const file = createMockFile('test.pdf', 'application/pdf');
       const attachment: FileAttachment = { id: '1', file };
-      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer } };
+      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer }, cache };
 
       // First call
       await processAttachments([attachment], config);
@@ -203,7 +204,7 @@ describe('processAttachments', () => {
         },
       };
 
-      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer } };
+      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer }, cache };
 
       // First file
       await processAttachments([createAttachment('1', 'doc1.pdf', 'application/pdf')], config);
@@ -223,7 +224,7 @@ describe('processAttachments', () => {
         },
       };
 
-      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer } };
+      const config = { getCurrentChat: testGetCurrentChat, transformers: { 'application/pdf': transformer }, cache };
 
       // Same name, size, type and lastModified. Only the bytes differ.
       const userAFile = new File(['secret-A'], 'scan.pdf', { type: 'application/pdf', lastModified: 1700000000000 });
@@ -483,6 +484,7 @@ describe('processAttachments', () => {
       const config = {
         getCurrentChat: testGetCurrentChat,
         transformers: { 'application/pdf': transformer },
+        cache,
       };
 
       // First call
@@ -656,6 +658,7 @@ describe('processAttachments', () => {
       const config = {
         getCurrentChat: testGetCurrentChat,
         transformers: { 'application/pdf': transformer },
+        cache,
       };
 
       // First call: [file1, file2]

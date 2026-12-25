@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import type { UseAIClientMessage } from './types';
+import type { ToolDefinition, UseAIClientMessage } from './types';
 import { installSocketIOMock } from '../test/socketIOMock';
 import { FakeWebSocket, FakeWebSocketConstructor, waitUntil } from '../test/fakeWebSocket';
 
@@ -37,11 +37,19 @@ interface Harness {
   sent(): UseAIClientMessage[];
 }
 
+/** The client tools and the state of the page the clients under test are on. A test sets them. */
+const page = {
+  definitions: [] as ToolDefinition[],
+  context: null as unknown,
+  tools: () => page.definitions,
+  state: () => page.context,
+};
+
 const HARNESSES: Array<[string, () => Harness]> = [
   [
     'SocketIOTransport',
     () => {
-      const client = new UseAIClient(new SocketIOTransport('http://localhost:8081'));
+      const client = new UseAIClient(new SocketIOTransport('http://localhost:8081'), page);
       client.connect();
       const socket = sio.socket;
 
@@ -77,6 +85,7 @@ const HARNESSES: Array<[string, () => Harness]> = [
           reconnectionDelayMax: 1,
           WebSocket: FakeWebSocketConstructor,
         }),
+        page,
       );
       client.connect();
       // partysocket opens the socket asynchronously, and opens a fresh one after a drop.
@@ -122,7 +131,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
     const all = harness.sent();
     return all[all.length - 1];
   };
-  const emitEvent = (event: Record<string, unknown>) => harness.deliver('event', event);
+  // Like the server: every event of a run carries the id of the run that was sent.
+  const emitEvent = (event: Record<string, unknown>) => harness.deliver('event', client.currentRunId ? { ...event, runId: client.currentRunId } : event);
 
   beforeEach(() => {
     consoleLogSpy = spyOn(console, 'log').mockImplementation(() => {});
@@ -130,6 +140,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
     // Never reconnects during a test: the harness owns connection lifecycle.
     harness = createHarness();
     client = harness.client;
+    page.definitions = [];
+    page.context = null;
   });
 
   afterEach(() => {
@@ -145,8 +157,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       await harness.open();
 
-      // Initial state (false) + connected (true)
-      expect(stateChanges).toEqual([false, true]);
+      // Changes only: the state before the connection is not reported
+      expect(stateChanges).toEqual([true]);
     });
 
     test('notifies disconnected state on disconnect', async () => {
@@ -156,7 +168,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       await harness.open();
       harness.close('transport close');
 
-      expect(stateChanges).toEqual([false, true, false]);
+      expect(stateChanges).toEqual([true, false]);
     });
 
     test('reconnects after disconnect', async () => {
@@ -167,8 +179,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       harness.close('transport close');
       await harness.open();
 
-      // false (initial) -> true (connect) -> false (disconnect) -> true (reconnect)
-      expect(stateChanges).toEqual([false, true, false, true]);
+      // true (connect) -> false (disconnect) -> true (reconnect)
+      expect(stateChanges).toEqual([true, false, true]);
     });
 
     test('handles multiple disconnect/reconnect cycles', async () => {
@@ -181,18 +193,21 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       harness.close('transport error');
       await harness.open();
 
-      expect(stateChanges).toEqual([false, true, false, true, false, true]);
+      expect(stateChanges).toEqual([true, false, true, false, true]);
     });
   });
 
   describe('onConnectionStateChange()', () => {
-    test('immediately notifies current state on subscribe', async () => {
+    test('a handler hears changes only, not the state it was added in', async () => {
       const stateChanges: boolean[] = [];
 
       await harness.open();
       client.onConnectionStateChange(connected => stateChanges.push(connected));
 
-      expect(stateChanges).toEqual([true]);
+      expect(stateChanges).toEqual([]);
+      expect(client.isConnected()).toBe(true);
+      harness.close('transport close');
+      expect(stateChanges).toEqual([false]);
     });
 
     test('unsubscribe stops notifications', async () => {
@@ -203,8 +218,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       unsubscribe();
       harness.close('transport close');
 
-      // Only initial (false) + connect (true), no disconnect notification
-      expect(stateChanges).toEqual([false, true]);
+      // Only connect (true), no disconnect notification
+      expect(stateChanges).toEqual([true]);
     });
 
     test('supports multiple subscribers', async () => {
@@ -215,8 +230,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       await harness.open();
 
-      expect(stateChanges1).toEqual([false, true]);
-      expect(stateChanges2).toEqual([false, true]);
+      expect(stateChanges1).toEqual([true]);
+      expect(stateChanges2).toEqual([true]);
     });
   });
 
@@ -238,34 +253,30 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
   });
 
   describe('server payloads', () => {
-    test('agents payload updates the available agents', async () => {
-      const received: Array<[unknown, unknown]> = [];
-      client.onAgentsChange((agents, defaultAgent) => received.push([agents, defaultAgent]));
+    test('the agents and the config of the server go to the onServerInfo handlers, and to no onEvent handler', async () => {
+      const received: unknown[] = [];
+      const events: unknown[] = [];
+      client.onServerInfo(info => received.push(info));
+      client.onEvent('test', event => events.push(event));
 
       await harness.open();
       harness.deliver('agents', {
         agents: [{ id: 'claude', name: 'Claude' }],
         defaultAgent: 'claude',
       });
+      harness.deliver('config', { langfuseEnabled: true });
+      harness.deliver('config', {});
 
-      expect(client.availableAgents).toEqual([{ id: 'claude', name: 'Claude' }]);
-      expect(client.defaultAgent).toBe('claude');
-      expect(received[received.length - 1]).toEqual([[{ id: 'claude', name: 'Claude' }], 'claude']);
+      expect(received).toEqual([
+        { agents: [{ id: 'claude', name: 'Claude' }], defaultAgent: 'claude' },
+        { langfuseEnabled: true },
+        { langfuseEnabled: false },
+      ]);
+      expect(events).toEqual([]);
     });
 
-    test('config payload updates the Langfuse flag', async () => {
-      const received: boolean[] = [];
-      client.onLangfuseConfigChange(enabled => received.push(enabled));
-
+    test('submitFeedback sends feedback', async () => {
       await harness.open();
-      harness.deliver('config', { langfuseEnabled: true });
-
-      expect(received).toEqual([false, true]);
-    });
-
-    test('submitFeedback sends feedback once Langfuse is enabled', async () => {
-      await harness.open();
-      harness.deliver('config', { langfuseEnabled: true });
 
       client.submitFeedback('msg-1', 'trace-1', 'upvote');
 
@@ -337,19 +348,55 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       });
     });
 
-    test('merges forwardedProps with selected agent', async () => {
+    test('merges forwardedProps with the agent of the run', async () => {
       await harness.open();
-      client.setAgent('claude-opus');
 
       await client.sendPrompt('Hello', undefined, {
         telemetryMetadata: { userId: 'user-123' },
-      });
+      }, { threadId: 'thread-1', messages: [], agent: 'claude-opus' });
 
       const message = lastSent();
       expect(message.type).toBe('run_agent');
       expect((message.data as { forwardedProps: unknown }).forwardedProps).toEqual({
         agent: 'claude-opus',
         telemetryMetadata: { userId: 'user-123' },
+      });
+    });
+  });
+
+  describe('the tools and the state of the page', () => {
+    const tool = (description: string) => ({
+      name: 'addTodo',
+      description,
+      parameters: { type: 'object' as const, properties: {} },
+    });
+
+    test('a run goes out with what the page has when it is sent', async () => {
+      await harness.open();
+      page.definitions = [tool('Add a todo')];
+      page.context = { context: 'no todos' };
+      await client.sendPrompt('Hello');
+      expect(lastSent().data).toMatchObject({ tools: [{ name: 'addTodo', description: 'Add a todo' }], state: { context: 'no todos' } });
+
+      // Same name, another description: nothing has to be told to the client.
+      page.definitions = [tool('Add a todo to the shopping list')];
+      page.context = { context: 'one todo' };
+      await client.sendPrompt('Again');
+      expect(lastSent().data).toMatchObject({ tools: [{ name: 'addTodo', description: 'Add a todo to the shopping list' }], state: { context: 'one todo' } });
+    });
+
+    test('a tool result goes out with what the page has by then', async () => {
+      await harness.open();
+      page.definitions = [tool('Add a todo')];
+      await client.sendPrompt('Hello');
+
+      page.definitions = [tool('Add another todo')];
+      page.context = { context: 'one todo' };
+      client.sendToolResponse('toolu_1', { ok: true });
+
+      expect(lastSent()).toMatchObject({
+        type: 'tool_result',
+        data: { forwardedProps: { tools: [{ description: 'Add another todo' }], state: { context: 'one todo' } } },
       });
     });
   });
@@ -364,7 +411,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
     test('finds the tools sent with the run', async () => {
       await harness.open();
-      client.registerTools([tool('addTodo', true)]);
+      page.definitions = [tool('addTodo', true)];
 
       await client.sendPrompt('Hello');
 
@@ -375,11 +422,11 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
     test('keeps a tool removed during the run, and adds tools sent with a tool result', async () => {
       await harness.open();
-      client.registerTools([tool('addTodo')]);
+      page.definitions = [tool('addTodo')];
       await client.sendPrompt('Hello');
 
       // The component that owned addTodo unmounts, another one mounts.
-      client.registerTools([tool('editRow')]);
+      page.definitions = [tool('editRow')];
       client.sendToolResponse('toolu_1', { ok: true });
 
       expect(client.getRunTool('addTodo')).toBeDefined();
@@ -388,10 +435,10 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
     test('forgets the tools of the previous run', async () => {
       await harness.open();
-      client.registerTools([tool('addTodo')]);
+      page.definitions = [tool('addTodo')];
       await client.sendPrompt('Hello');
 
-      client.registerTools([tool('editRow')]);
+      page.definitions = [tool('editRow')];
       await client.sendPrompt('Again');
 
       expect(client.getRunTool('addTodo')).toBeUndefined();
@@ -465,7 +512,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       simulateToolCallTurn();
 
-      const messages = client.messages;
+      const messages = client.runMessages;
 
       // Should have 4 messages in correct API order
       expect(messages).toHaveLength(4);
@@ -515,7 +562,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       emitEvent({ type: 'TEXT_MESSAGE_END', messageId: 'msg-1' });
       emitEvent({ type: 'RUN_FINISHED', threadId: 'thread-1', runId: 'run-1' });
 
-      const messages = client.messages;
+      const messages = client.runMessages;
       expect(messages).toHaveLength(4); // user, assistant(toolCalls), tool, assistant(text)
 
       const toolResult = messages[2];
@@ -554,12 +601,12 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       emitEvent({ type: 'TEXT_MESSAGE_END', messageId: 'msg-1' });
       emitEvent({ type: 'RUN_FINISHED', threadId: 'thread-1', runId: 'run-1' });
 
-      const messages = client.messages;
+      const messages = client.runMessages;
       const toolResults = messages.filter(m => m.role === 'tool');
       expect(toolResults).toHaveLength(1); // Only one, not duplicated
     });
 
-    test('abortRun sends abort_run with the in-flight runId from sendPrompt', async () => {
+    test('abortRun sends abort_run with the in-flight runId from sendPrompt, and the run is over for the client', async () => {
       await harness.open();
 
       client.sendPrompt('Hello');
@@ -569,6 +616,68 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       client.abortRun();
 
       expect(lastSent()).toEqual({ type: 'abort_run', data: { runId } });
+      expect(client.currentRunId).toBeNull();
+    });
+
+    test('what a run put together is gone with the next sendPrompt, and readable until then', async () => {
+      await harness.open();
+
+      client.sendPrompt('Hello');
+      emitEvent({ type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-1' });
+      emitEvent({ type: 'TOOL_CALL_START', toolCallId: 'tool-1', toolCallName: 'test_tool' });
+      emitEvent({ type: 'TOOL_CALL_ARGS', toolCallId: 'tool-1', delta: '{}' });
+      emitEvent({ type: 'TOOL_CALL_END', toolCallId: 'tool-1' });
+      emitEvent({ type: 'TOOL_CALL_RESULT', toolCallId: 'tool-1', messageId: 'result-1', content: '{}' });
+      emitEvent({ type: 'STEP_FINISHED', stepName: 'step-1' });
+      emitEvent({ type: 'TEXT_MESSAGE_START', messageId: 'msg-1', role: 'assistant' });
+      emitEvent({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-1', delta: 'Done' });
+      emitEvent({ type: 'TEXT_MESSAGE_END', messageId: 'msg-1' });
+      emitEvent({ type: 'RUN_FINISHED', threadId: 'thread-1', runId: 'run-1' });
+
+      // The run has ended: what it produced is still there to be saved.
+      expect(client.currentMessageContent).toBe('Done');
+      expect(client.getToolCallData('tool-1')).toEqual({ name: 'test_tool', args: '{}' });
+      expect(client.runMessages.map(message => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+
+      client.sendPrompt('Again');
+      expect(client.currentMessageContent).toBe('');
+      expect(client.getToolCallData('tool-1')).toBeUndefined();
+      expect(client.runMessages.map(message => message.role)).toEqual(['user']);
+    });
+
+    test('only an event that names the run in flight is taken', async () => {
+      await harness.open();
+      const seen: string[] = [];
+      client.onEvent('test', (event) => { seen.push(event.type); });
+
+      // No run was sent: the event reaches nobody.
+      harness.deliver('event', { type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-0' });
+      expect(seen).toEqual([]);
+
+      client.sendPrompt('Hello');
+      const first = client.currentRunId;
+      harness.deliver('event', { type: 'RUN_STARTED', threadId: 'thread-1', runId: first });
+      harness.deliver('event', { type: 'TEXT_MESSAGE_START', messageId: 'msg-1', role: 'assistant', runId: first });
+      harness.deliver('event', { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-1', delta: 'Hi', runId: first });
+      // An event that names no run belongs to none: the error the server sends when it
+      // could not handle a message is one, and it does not end the run.
+      harness.deliver('event', { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-1', delta: '?' });
+      harness.deliver('event', { type: 'RUN_ERROR', message: 'UNKNOWN_ERROR' });
+      expect(seen).toEqual(['RUN_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT']);
+      expect(client.currentMessageContent).toBe('Hi');
+      expect(client.currentRunId).toBe(first);
+
+      // The run is aborted: what the server still sends for it is dropped, also once a later
+      // run is in flight and after that one ended.
+      client.abortRun();
+      harness.deliver('event', { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-1', delta: ' there', runId: first });
+      client.sendPrompt('Again');
+      const second = client.currentRunId;
+      harness.deliver('event', { type: 'TEXT_MESSAGE_CONTENT', messageId: 'msg-1', delta: ' there', runId: first });
+      harness.deliver('event', { type: 'RUN_FINISHED', threadId: 'thread-1', runId: second });
+      harness.deliver('event', { type: 'RUN_ERROR', message: 'late', runId: first });
+      expect(seen).toEqual(['RUN_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'RUN_FINISHED']);
+      expect(client.currentMessageContent).toBe('');
     });
 
     test('abortRun is a no-op when no run is in flight', async () => {
@@ -604,28 +713,6 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       expect(client.currentRunId).toBeNull();
     });
 
-    test('clearConversation during a run keeps the run\'s tool call and turn out of the new conversation', async () => {
-      await harness.open();
-      const toolCalls: string[] = [];
-      client.onToolCall((toolCallId) => toolCalls.push(toolCallId));
-
-      client.sendPrompt('Add a todo');
-      emitEvent({ type: 'RUN_STARTED', threadId: 't', runId: 'r' });
-      emitEvent({ type: 'TOOL_CALL_START', toolCallId: 'tc1', toolCallName: 'addTodo' });
-      emitEvent({ type: 'TOOL_CALL_ARGS', toolCallId: 'tc1', delta: '{"text":"a"}' });
-
-      client.clearConversation();
-
-      emitEvent({ type: 'TOOL_CALL_END', toolCallId: 'tc1' });
-      client.sendToolResponse('tc1', { ok: 1 });
-      emitEvent({ type: 'STEP_FINISHED' });
-      emitEvent({ type: 'RUN_FINISHED', threadId: 't', runId: 'r' });
-
-      expect(toolCalls).toEqual(['tc1']);
-      expect(client.messages).toEqual([]);
-      expect(client.runMessages.map(m => m.role)).toEqual(['user', 'assistant', 'tool']);
-    });
-
     test('stopping while a tool is still running backfills results for the unanswered tool calls', async () => {
       await harness.open();
 
@@ -646,7 +733,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       client.finalizeRun({ aborted: true });
 
-      const msgs = client.messages;
+      const msgs = client.runMessages;
       // user + assistant(toolCalls) + tool(tc1) + tool(tc2-synthetic)
       expect(msgs).toHaveLength(4);
 
@@ -675,7 +762,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       client.finalizeRun({ aborted: true });
 
-      const msgs = client.messages;
+      const msgs = client.runMessages;
       // Only the user message: the half-streamed tool_use has no TOOL_CALL_END so
       // it never moved to _currentAssistantToolCalls. No orphaned tool_use block,
       // no assistant message without a matching tool_result.
@@ -713,7 +800,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       client.finalizeRun({ aborted: true });
 
-      const textMatches = (client.messages as Array<Record<string, unknown>>).filter(
+      const textMatches = (client.runMessages as Array<Record<string, unknown>>).filter(
         m => m.role === 'assistant' && m.content === 'step text',
       );
       expect(textMatches).toHaveLength(1);
@@ -734,7 +821,8 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       // Run 2: tool-only step (no TEXT_MESSAGE_START), aborted mid-execution.
       // RUN_STARTED must reset the leftover text so it is not persisted again.
-      client.sendPrompt('wait 5 seconds');
+      // The second run of the same chat carries the first run's messages as its history.
+      client.sendPrompt('wait 5 seconds', undefined, undefined, { threadId: 't', messages: [...client.runMessages], agent: null });
       emitEvent({ type: 'RUN_STARTED', threadId: 't', runId: 'r2' });
       expect(client.currentMessageContent).toBe('');
 
@@ -744,7 +832,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       client.finalizeRun({ aborted: true });
 
       // No assistant message carries the run-1 text after run 2's abort.
-      const leaked = client.messages.filter(
+      const leaked = client.runMessages.filter(
         m => m.role === 'assistant' && m.content === 'Here are the tools' && !(m as Record<string, unknown>).toolCalls,
       );
       expect(leaked).toHaveLength(1); // only the legitimate run-1 message
@@ -762,7 +850,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
 
       client.finalizeRun({ aborted: true });
 
-      const msgs = client.messages;
+      const msgs = client.runMessages;
       expect(msgs).toHaveLength(2);
       expect(msgs[1].role).toBe('assistant');
       expect(msgs[1].content).toBe('Once upon a');
@@ -796,14 +884,14 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       client.finalizeRun({ aborted: true });
 
       // Step 1's reasoning is preserved on its flushed assistant message.
-      const step1Assistant = client.messages[1] as Record<string, unknown>;
+      const step1Assistant = client.runMessages[1] as Record<string, unknown>;
       expect(step1Assistant.role).toBe('assistant');
       expect(Array.isArray(step1Assistant.reasoningParts)).toBe(true);
       expect((step1Assistant.reasoningParts as Array<{ text: string }>)[0].text).toBe('think 1');
 
       // Aborted step (step 2): partial text saved as a plain assistant
       // message with no reasoningParts attached.
-      const last = client.messages[client.messages.length - 1] as Record<string, unknown>;
+      const last = client.runMessages[client.runMessages.length - 1] as Record<string, unknown>;
       expect(last.role).toBe('assistant');
       expect(last.content).toBe('About to');
       expect(last.reasoningParts).toBeUndefined();
@@ -823,7 +911,7 @@ describe.each(HARNESSES)('UseAIClient over %s', (_name, createHarness) => {
       emitEvent({ type: 'TEXT_MESSAGE_END', messageId: 'msg-1' });
       emitEvent({ type: 'RUN_FINISHED', threadId: 'thread-1', runId: 'run-1' });
 
-      const messages = client.messages;
+      const messages = client.runMessages;
       expect(messages).toHaveLength(2);
       expect(messages[0].role).toBe('user');
       expect(messages[1].role).toBe('assistant');
@@ -863,6 +951,6 @@ describe('UseAIClient construction', () => {
     // reach a client that has stopped listening.
     socket.serverClose();
 
-    expect(stateChanges).toEqual([false, true]);
+    expect(stateChanges).toEqual([true]);
   });
 });

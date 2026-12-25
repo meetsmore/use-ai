@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'bun:test';
 import { LocalStorageChatRepository } from './LocalStorageChatRepository';
 import type { PersistedMessage } from './types';
 import { transformMessagesToClientFormat } from '../../utils/messageConversion';
+import { storeNewChat } from '../../../test/store-new-chat';
 
 class MockStorage implements Storage {
   private data: Map<string, string> = new Map();
@@ -33,19 +34,10 @@ class MockStorage implements Storage {
 }
 
 /**
- * Bug 1: Tool call data not persisted to localStorage
- *
- * After a page reload, the conversation history sent to the LLM provider
- * contains only text messages, missing all tool_use and tool_result blocks.
- *
- * Root causes:
- * 1. PersistedMessage type lacks `toolCalls` and `toolCallId` fields
- * 2. saveAIResponse() saves only the final text content, ignoring tool call metadata
- * 3. role: 'tool' messages are never written to localStorage
- * 4. transformMessagesToClientFormat() extracts text only when restoring messages
- * 5. transformMessagesToUI() narrows role to 'user' | 'assistant', dropping 'tool' messages
+ * Tool calls and their results are stored with the chat, so the history sent to the model
+ * after a page reload still has its tool_use and tool_result blocks.
  */
-describe('Bug 1: Tool call data persistence', () => {
+describe('Tool call data persistence', () => {
   let storage: MockStorage;
   let repository: LocalStorageChatRepository;
 
@@ -56,7 +48,7 @@ describe('Bug 1: Tool call data persistence', () => {
 
   describe('PersistedMessage type should support tool call fields', () => {
     it('should support toolCalls on assistant messages', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       if (!chat) throw new Error('Chat not found');
@@ -90,7 +82,7 @@ describe('Bug 1: Tool call data persistence', () => {
     });
 
     it('should support toolCallId on tool messages', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       if (!chat) throw new Error('Chat not found');
@@ -115,7 +107,7 @@ describe('Bug 1: Tool call data persistence', () => {
 
   describe('Full save/load round-trip should preserve conversation with tool calls', () => {
     it('should preserve complete conversation including tool exchanges after reload', async () => {
-      const chatId = await repository.createChat();
+      const chatId = await storeNewChat(repository);
       const chat = await repository.loadChat(chatId);
 
       if (!chat) throw new Error('Chat not found');

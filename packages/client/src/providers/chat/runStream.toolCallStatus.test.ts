@@ -1,51 +1,33 @@
-import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { renderHook, act } from '@testing-library/react';
-import { useServerEvents, type ChatStreamingPart } from './useServerEvents';
-import { defaultStrings } from '../theme/strings';
-import { EventType } from '../types';
-import type { AGUIEvent, Message } from '../types';
-import type { PendingToolApproval, UseToolSystemReturn } from './useToolSystem';
-import { UseAIClient } from '../client';
-import { extractTurnMessages } from '../utils/messageConversion';
-import { getTurnParts } from '../utils/toolCalls';
-import type { PersistedMessage } from '../providers/chatRepository/types';
-
-function makeToolSystem(pendingApprovals: PendingToolApproval[] = []): UseToolSystemReturn {
-  return {
-    aggregatedToolsRef: { current: {} },
-    executeToolCall: mock(async () => undefined),
-    storePendingToolCall: mock(),
-    handleApprovalRequest: mock(),
-    pendingApprovals,
-  } as unknown as UseToolSystemReturn;
-}
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import type { ChatStreamingPart } from './runStream';
+import { EventType } from '../../types';
+import type { Message } from '../../types';
+import type { PendingToolApproval } from './runToolCalls';
+import { UseAIClient } from '../../client';
+import { extractTurnMessages } from '../../utils/messageConversion';
+import { getTurnParts } from '../../utils/toolCalls';
+import type { PersistedMessage } from '../chatRepository/types';
+import { deliverToRun } from '../../../test/deliver-to-run';
+import { streamedRun, streamToolCalls, newRunStream } from '../../../test/streamed-run';
 
 /**
- * Wires a real client to the hook the way UseAIProvider does: the client
- * processes each event first, then the hook gets it, and the hook hears tool
+ * Wires a real client to the stream the way RepositoryScope does: the client
+ * processes each event first, then the stream gets it, and the stream hears tool
  * results through `onToolResult`.
  */
 function setup(pendingApprovals: PendingToolApproval[] = []) {
-  const toolSystem = makeToolSystem(pendingApprovals);
-  const hook = renderHook(
-    ({ approvals }: { approvals: PendingToolApproval[] }) =>
-      useServerEvents({ toolSystem: { ...toolSystem, pendingApprovals: approvals }, saveAIResponse: mock(async () => {}), strings: defaultStrings }),
-    { initialProps: { approvals: pendingApprovals } },
-  );
+  const toolCalls = streamToolCalls(pendingApprovals);
+  const stream = newRunStream(toolCalls);
   const client = new UseAIClient('http://localhost:8081');
-  client.onToolResult((toolCallId, content) => hook.result.current.handleToolResult(toolCallId, content));
-  const handleEvent = (client as unknown as { handleEvent(e: AGUIEvent): void }).handleEvent.bind(client);
+  client.onToolResult((toolCallId, content) => stream.handleToolResult(toolCallId, content));
 
   const emit = async (...events: Array<Record<string, unknown>>) => {
-    await act(async () => {
-      for (const event of events) {
-        const full = { timestamp: 0, ...event } as unknown as AGUIEvent;
-        handleEvent(full);
-        await hook.result.current.handleServerEvent(client, full);
-      }
-    });
+    for (const event of events) {
+      const full = deliverToRun(client, { timestamp: 0, ...event });
+      await stream.handleServerEvent(client, full, streamedRun());
+    }
   };
-  return { hook, client, toolSystem, emit };
+  return { stream, client, toolCalls, emit };
 }
 
 function toolPart(parts: ChatStreamingPart[], toolCallId: string) {
@@ -54,7 +36,7 @@ function toolPart(parts: ChatStreamingPart[], toolCallId: string) {
 
 /** The run's messages as the provider persists them, read back as parts. */
 function persistedPart(client: UseAIClient, toolCallId: string) {
-  const turn = extractTurnMessages(client.runMessages as Message[], 0) as unknown as PersistedMessage[];
+  const turn = extractTurnMessages(client.runMessages as Message[]) as unknown as PersistedMessage[];
   return toolPart(getTurnParts(turn), toolCallId);
 }
 
@@ -65,7 +47,7 @@ const START_CALL = [
   { type: EventType.TOOL_CALL_END, toolCallId: 'tc1' },
 ];
 
-describe('useServerEvents — tool call status and result', () => {
+describe('RunStream — tool call status and result', () => {
   let logSpy: ReturnType<typeof spyOn>;
   let errorSpy: ReturnType<typeof spyOn>;
   beforeEach(() => {
@@ -78,12 +60,12 @@ describe('useServerEvents — tool call status and result', () => {
   });
 
   it('is receiving-args until the call is fully received, then running', async () => {
-    const { hook, emit } = setup();
+    const { stream, emit } = setup();
     await emit(START_CALL[0], START_CALL[1], START_CALL[2]);
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject({ status: 'receiving-args' });
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject({ status: 'receiving-args' });
 
     await emit(START_CALL[3]);
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject({ status: 'running' });
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject({ status: 'running' });
   });
 
   // Each case ends with what the server sends next. The streamed part must
@@ -124,14 +106,14 @@ describe('useServerEvents — tool call status and result', () => {
 
   for (const testCase of cases) {
     it(`streams the persisted status and result for ${testCase.name}`, async () => {
-      const { hook, client, emit } = setup();
+      const { stream, client, emit } = setup();
       await emit(...START_CALL);
-      act(() => testCase.act(client));
+      testCase.act(client);
       await emit(
         { type: EventType.TOOL_CALL_RESULT, messageId: 'r1', toolCallId: 'tc1', content: testCase.serverResult, role: 'tool' },
       );
 
-      expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject(testCase.expected);
+      expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject(testCase.expected);
 
       await emit({ type: EventType.STEP_FINISHED, stepName: 's' });
       expect(persistedPart(client, 'tc1')).toMatchObject(testCase.expected);
@@ -139,26 +121,26 @@ describe('useServerEvents — tool call status and result', () => {
   }
 
   it('marks a call the stopped run never answered as aborted, as the history does', async () => {
-    const { hook, client, emit } = setup();
+    const { stream, client, emit } = setup();
     await emit(...START_CALL);
-    act(() => client.finalizeRun({ aborted: true }));
+    client.finalizeRun({ aborted: true });
 
     const aborted = { status: 'aborted', result: '{"aborted":true,"reason":"Cancelled by user before tool finished"}' };
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject(aborted);
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject(aborted);
     expect(persistedPart(client, 'tc1')).toMatchObject(aborted);
   });
 
   it('shows a running call as awaiting-approval while its approval is pending', async () => {
     const pending = (toolCallId: string) => [{ toolCallId, toolCallName: 'pick', toolCallArgs: {} }];
-    const { hook, emit } = setup(pending('tc1'));
+    const { stream, toolCalls, emit } = setup(pending('tc1'));
     await emit(...START_CALL);
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject({ status: 'awaiting-approval' });
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject({ status: 'awaiting-approval' });
 
     // A runtime approval from ctx.requestApproval is pending under a suffixed id.
-    hook.rerender({ approvals: pending('tc1-runtime-1700000000000') });
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject({ status: 'awaiting-approval' });
+    toolCalls.pendingApprovals = pending('tc1-runtime-1700000000000');
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject({ status: 'awaiting-approval' });
 
-    hook.rerender({ approvals: [] });
-    expect(toolPart(hook.result.current.streamingParts, 'tc1')).toMatchObject({ status: 'running' });
+    toolCalls.pendingApprovals = [];
+    expect(toolPart(stream.streamingParts, 'tc1')).toMatchObject({ status: 'running' });
   });
 });

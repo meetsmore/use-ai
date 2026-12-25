@@ -6,7 +6,7 @@ import {
 } from './streamingParts';
 import { mergeAssistantMessagesForDisplay } from './mergeAssistantMessages';
 import type { PersistedMessage } from '../providers/chatRepository/types';
-import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import type { ChatStreamingPart } from '../providers/chat/runStream';
 
 /** A run that thinks, calls a tool, thinks again and answers in two steps. */
 const PARTS: ChatStreamingPart[] = [

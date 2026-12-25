@@ -22,14 +22,12 @@ function createTestInput(overrides: Partial<AgentInput> = {}): AgentInput {
     session: {
       socket: {} as never,
       clientId: 'client-1',
-      threadId: 'thread-1',
-      tools: [],
-      state: null,
       pendingToolCalls: new Map(),
       pendingToolApprovals: new Map(),
       ipAddress: '127.0.0.1',
     },
     runId,
+    threadId: 'thread-1',
     abortSignal: new AbortController().signal,
     messages: [{ role: 'user', content: 'Hello' }],
     tools: [],
@@ -158,19 +156,6 @@ function createToolOnlyThenTextMock() {
   };
 }
 
-function createSession(tools: ToolDefinition[] = []) {
-  return {
-    socket: {} as never,
-    clientId: 'client-1',
-    threadId: 'thread-1',
-    tools: tools as never[],
-    state: null,
-    pendingToolCalls: new Map<string, (content: string) => void>(),
-    pendingToolApprovals: new Map(),
-    ipAddress: '127.0.0.1',
-  };
-}
-
 const searchTool: ToolDefinition = {
   name: 'search',
   description: 'Search',
@@ -191,7 +176,7 @@ describe('AISDKAgent per-step TEXT_MESSAGE events', () => {
       const events: AGUIEventExtended[] = [];
       const emitter: EventEmitter = { emit: (e) => events.push(e) };
 
-      await agent.run(createTestInput({ session: createSession([searchTool]) as never, tools: [searchTool] as never[] }), emitter);
+      await agent.run(createTestInput({ tools: [searchTool] as never[] }), emitter);
 
       const starts = events.filter(e => e.type === EventType.TEXT_MESSAGE_START);
       const ends = events.filter(e => e.type === EventType.TEXT_MESSAGE_END);
@@ -216,7 +201,7 @@ describe('AISDKAgent per-step TEXT_MESSAGE events', () => {
       const events: AGUIEventExtended[] = [];
       const emitter: EventEmitter = { emit: (e) => events.push(e) };
 
-      await agent.run(createTestInput({ session: createSession([testTool]) as never, tools: [testTool] as never[] }), emitter);
+      await agent.run(createTestInput({ tools: [testTool] as never[] }), emitter);
 
       const starts = events.filter(e => e.type === EventType.TEXT_MESSAGE_START);
       const ends = events.filter(e => e.type === EventType.TEXT_MESSAGE_END);
@@ -236,7 +221,7 @@ describe('AISDKAgent per-step TEXT_MESSAGE events', () => {
       const events: AGUIEventExtended[] = [];
       const emitter: EventEmitter = { emit: (e) => events.push(e) };
 
-      await agent.run(createTestInput({ session: createSession([searchTool]) as never, tools: [searchTool] as never[] }), emitter);
+      await agent.run(createTestInput({ tools: [searchTool] as never[] }), emitter);
 
       const types = events.map(e => e.type);
       const firstTextEnd = types.indexOf(EventType.TEXT_MESSAGE_END);

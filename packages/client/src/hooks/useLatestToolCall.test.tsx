@@ -3,7 +3,7 @@ import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { useLatestToolCall } from './useLatestToolCall';
 import { __UseAIChatContext, type ChatUIContextValue } from '../components/UseAIChat';
-import type { ChatStreamingPart } from './useServerEvents';
+import type { ChatStreamingPart } from '../providers/chat/runStream';
 import type { PersistedMessage } from '../providers/chatRepository/types';
 
 const at = new Date(0);

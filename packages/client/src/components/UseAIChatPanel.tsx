@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import type { Chat, PersistedMessage } from '../providers/chatRepository/types';
+import type { ChatSaveStatus } from '../providers/chat/chatWriteQueue';
+import type { ChatStatus } from '../providers/chat/chatStore';
+import { isMessageNotAdded, isRunStopped } from '../utils/sendErrors';
 import { getDisplayTextFromContent } from '../utils/messageContent';
 import { mergeAssistantMessagesForDisplay, type MergedMessage } from '../utils/mergeAssistantMessages';
 import { hasStreamedAnswerContent } from '../utils/streamingParts';
@@ -7,13 +10,14 @@ import type { SubmitMode } from '../utils/keyboard';
 import type { AgentInfo, FeedbackValue, EnabledFeatures } from '../types';
 import { DEFAULT_ENABLED_FEATURES } from '../types';
 import type { FileAttachment, FileUploadConfig, FileProcessingState } from '../fileUpload/types';
+import type { TransformFiles } from '../fileUpload/processAttachments';
 import type { SavedCommand } from '../commands/types';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useStrings, useTheme } from '../theme';
 import type { UseAIStrings, UseAITheme } from '../theme';
-import type { ChatStreamingPart, ExecutingToolDisplay } from '../hooks/useServerEvents';
-import type { ModifiedToolArgs } from '../hooks/useToolSystem';
+import type { ChatStreamingPart, ExecutingToolDisplay } from '../providers/chat/runStream';
+import type { ModifiedToolArgs } from '../providers/chat/runToolCalls';
 import {
   Slot,
   DefaultHeader,
@@ -56,14 +60,17 @@ const PROVISIONAL_CREATED_AT = new Date(0);
  * Props for the chat panel component.
  */
 export interface UseAIChatPanelProps {
-  onSendMessage: (message: string, attachments?: FileAttachment[]) => void;
   /**
-   * Aborts the in-flight run. When provided and `loading` is true (and no
-   * tool is currently executing), the send button switches to a "stop"
-   * button that calls this. Without `onAbort` the button stays disabled
-   * during loading.
+   * Sends a message. When it returns a promise that rejects, the panel shows that the send
+   * failed, and puts the text and attachments back if the message was not added to the chat.
    */
-  onAbort?: () => void;
+  onSendMessage: (message: string, attachments?: FileAttachment[]) => void | Promise<void>;
+  /**
+   * Stops the run in flight. When provided and `loading` is true, the send
+   * button switches to a "stop" button that calls this. Without `onStop` the
+   * send button stays disabled during loading.
+   */
+  onStop?: () => void;
   messages: Message[];
   loading: boolean;
   /**
@@ -103,6 +110,8 @@ export interface UseAIChatPanelProps {
   fileUploadConfig?: FileUploadConfig;
   /** File processing state for send-time transformations (e.g., OCR) */
   fileProcessing?: FileProcessingState | null;
+  /** Runs a file transformer for a file that was attached. Default: the transformer runs each time. */
+  onTransformFiles?: TransformFiles;
   commands?: SavedCommand[];
   onSaveCommand?: (name: string, text: string) => Promise<string>;
   /**
@@ -122,6 +131,28 @@ export interface UseAIChatPanelProps {
   feedbackEnabled?: boolean;
   /** Callback when user submits feedback on a message */
   onFeedback?: (messageId: string, traceId: string, feedback: FeedbackValue) => void;
+  /**
+   * Whether the chat is saved in the chat repository. With `'error'`, a notice with a retry
+   * button is shown above the input. The messages stay on screen either way.
+   * @default 'saved'
+   */
+  saveStatus?: ChatSaveStatus;
+  /** Saves the chat again after a failed save */
+  onRetrySave?: () => void;
+  /**
+   * Whether the first chat is open. With `'error'` (the chat repository failed), a notice
+   * with a retry button is shown above the input.
+   * @default 'ready'
+   */
+  chatStatus?: ChatStatus;
+  /**
+   * Whether a message can be sent now: a chat is open and no other chat is being opened.
+   * While `false`, the input is disabled.
+   * @default true
+   */
+  chatAcceptsMessages?: boolean;
+  /** Loads the chat again after `chatStatus` became `'error'` */
+  onRetryChatLoad?: () => void;
   /** Pending tool approvals awaiting user confirmation */
   pendingApprovals?: ChatToolApproval[];
   /** Callback to approve all pending tool calls */
@@ -148,13 +179,60 @@ export interface UseAIChatPanelProps {
   components?: UseAIChatComponentOverrides;
 }
 
+/** A one-line notice above the input, with an optional action button. */
+function ChatNotice({ testId, text, actionLabel, onAction }: {
+  testId: string;
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <div
+      role="alert"
+      data-testid={testId}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        padding: '8px 16px',
+        fontSize: '13px',
+        background: theme.errorBackground,
+        color: theme.errorTextColor,
+      }}
+    >
+      <span>{text}</span>
+      {actionLabel && onAction && (
+        <button
+          type="button"
+          data-testid={`${testId}-retry`}
+          onClick={onAction}
+          style={{
+            flexShrink: 0,
+            padding: '4px 10px',
+            fontSize: '13px',
+            border: `1px solid ${theme.errorTextColor}`,
+            borderRadius: '6px',
+            background: 'transparent',
+            color: theme.errorTextColor,
+            cursor: 'pointer',
+          }}
+        >
+          {actionLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Chat panel content - fills its container.
  * Use directly for embedded mode, or wrap with UseAIFloatingChatWrapper for floating mode.
  */
 export function UseAIChatPanel({
   onSendMessage,
-  onAbort,
+  onStop,
   messages,
   loading,
   loadingInCurrentChat = loading,
@@ -174,6 +252,7 @@ export function UseAIChatPanel({
   onAgentChange,
   fileUploadConfig,
   fileProcessing,
+  onTransformFiles,
   commands = [],
   onSaveCommand,
   enabledFeatures,
@@ -183,6 +262,11 @@ export function UseAIChatPanel({
   executingTool,
   feedbackEnabled,
   onFeedback,
+  saveStatus = 'saved',
+  onRetrySave,
+  chatStatus = 'ready',
+  chatAcceptsMessages = true,
+  onRetryChatLoad,
   pendingApprovals = [],
   onApproveToolCall,
   onApproveToolCallWithArgs,
@@ -217,7 +301,7 @@ export function UseAIChatPanel({
   // The streaming answer is shown as a provisional assistant message under the
   // id it will be persisted with. When the persisted message arrives it takes
   // the same key, so React updates the existing bubble instead of replacing it,
-  // and a text selection inside it survives. saveAIResponse appends the
+  // and a text selection inside it survives. The run appends the
   // persisted message one render before the streaming state clears, so the
   // provisional entry is skipped once a message with that id exists. `content`
   // stays empty: the answer is passed as `streamingParts`, and the slot decides
@@ -238,6 +322,8 @@ export function UseAIChatPanel({
     : displayMessages;
 
   const [input, setInput] = useState('');
+  /** The last action that failed, shown above the input until the next action. */
+  const [failedAction, setFailedAction] = useState<'send' | 'load' | 'delete' | 'create' | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [displayedSuggestions, setDisplayedSuggestions] = useState<string[]>([]);
 
@@ -258,6 +344,7 @@ export function UseAIChatPanel({
     DropZoneOverlay,
   } = useFileUpload({
     getCurrentChat: onGetChat ?? (async () => null),
+    transformFiles: onTransformFiles,
     config: fileUploadConfig,
     disabled: loading,
     resetDependency: currentChatId,
@@ -288,12 +375,52 @@ export function UseAIChatPanel({
     setDisplayedSuggestions(shuffled.slice(0, 4));
   }, [messages.length, suggestions]);
 
+  /** Shows a failed send. Without this the rejection is unhandled and the user sees nothing. */
+  const trackSend = (sending: void | Promise<void>, onFailure?: (error: unknown) => void) => {
+    setFailedAction(null);
+    if (!(sending instanceof Promise)) return;
+    sending.catch((error: unknown) => {
+      // The user stopped the send: not a failure, but the text may still have to go back.
+      if (!isRunStopped(error)) {
+        console.error('[use-ai] Failed to send the message:', error);
+        setFailedAction('send');
+      }
+      onFailure?.(error);
+    });
+  };
+
+  // The header only knows that the action failed. The notice is shown here, next to the
+  // other ones, and the error goes on to the header, which then leaves the chat as it is.
+  const tracked = async <T,>(action: 'load' | 'delete' | 'create', run: () => Promise<T>): Promise<T> => {
+    setFailedAction(null);
+    try {
+      return await run();
+    } catch (error) {
+      setFailedAction(action);
+      throw error;
+    }
+  };
+  const loadChat = onLoadChat && ((chatId: string) => tracked('load', () => onLoadChat(chatId)));
+  const deleteChat = onDeleteChat && ((chatId: string) => tracked('delete', () => onDeleteChat(chatId)));
+  const newChat = onNewChat && (() => tracked('create', () => onNewChat()));
+
+  // A message sent while no chat takes it is rejected, so the input does not offer it.
+  const canType = connected && chatAcceptsMessages;
+
   const handleSend = () => {
     // Allow sending if there's text or attachments
     const hasContent = input.trim() || attachments.length > 0;
-    if (!hasContent || !connected || loading) return;
+    if (!hasContent || !canType || loading) return;
 
-    onSendMessage(input, attachments.length > 0 ? attachments : undefined);
+    const sentInput = input;
+    const sentFiles = attachments.map(attachment => attachment.file);
+    trackSend(onSendMessage(input, attachments.length > 0 ? attachments : undefined), (error) => {
+      // The message is not in the chat, so the user gets it back to send again. Not over
+      // something typed in the meantime.
+      if (!isMessageNotAdded(error)) return;
+      setInput(current => (current === '' ? sentInput : current));
+      if (sentFiles.length > 0) void handleFiles(sentFiles);
+    });
     setInput('');
     clearAttachments();
     slashCommands.closeAutocomplete();
@@ -329,12 +456,12 @@ export function UseAIChatPanel({
         ? `${strings.input.busyInOtherChat}...`
         : strings.input.placeholder;
   const canSend = !!(
-    connected &&
+    canType &&
     !loading &&
     pendingApprovals.length === 0 &&
     (input.trim() || attachments.length > 0)
   );
-  const canAbort = loading && !!onAbort;
+  const canStop = loading && !!onStop;
 
   return (
     <div
@@ -368,10 +495,10 @@ export function UseAIChatPanel({
           defaultAgent: defaultAgent ?? null,
           selectedAgent: selectedAgent ?? null,
           closeButton,
-          onNewChat,
-          onDeleteChat,
+          onNewChat: newChat,
+          onDeleteChat: deleteChat,
           onListChats,
-          onLoadChat,
+          onLoadChat: loadChat,
           onAgentChange,
         }}
       />
@@ -394,9 +521,10 @@ export function UseAIChatPanel({
             props={{
               suggestions: displayedSuggestions,
               connected,
+              chatAcceptsMessages,
               loading,
               onSelectSuggestion: (suggestion) => {
-                if (connected && !loading) onSendMessage(suggestion);
+                if (canType && !loading) trackSend(onSendMessage(suggestion));
               },
             }}
           />
@@ -462,23 +590,51 @@ export function UseAIChatPanel({
         />
       )}
 
+      {chatStatus === 'error' ? (
+        <ChatNotice
+          testId="chat-load-error"
+          text={strings.send.chatLoadFailed}
+          actionLabel={strings.send.retry}
+          onAction={onRetryChatLoad}
+        />
+      ) : failedAction === 'send' ? (
+        <ChatNotice testId="chat-send-error" text={strings.send.failed} />
+      ) : failedAction === 'load' ? (
+        <ChatNotice testId="chat-open-error" text={strings.header.loadFailed} />
+      ) : failedAction === 'delete' ? (
+        <ChatNotice testId="chat-delete-error" text={strings.header.deleteFailed} />
+      ) : failedAction === 'create' ? (
+        <ChatNotice testId="chat-create-error" text={strings.header.newChatFailed} />
+      ) : null}
+
+      {/* Next to a failed action, not instead of it: the save stays failed until it is retried. */}
+      {chatStatus !== 'error' && saveStatus === 'error' ? (
+        <ChatNotice
+          testId="chat-save-error"
+          text={strings.save.failed}
+          actionLabel={strings.save.retry}
+          onAction={onRetrySave}
+        />
+      ) : null}
+
       <Slot
         component={components?.Composer}
         fallback={DefaultComposer}
         props={{
           input,
           connected,
+          chatAcceptsMessages,
           loading,
           placeholder: composerPlaceholder,
           canSend,
-          canAbort,
+          canStop,
           attachments,
           fileUploadEnabled,
           fileError,
           pendingApprovals,
           onInputChange: handleInputValueChange,
           onSend: handleSend,
-          onAbort,
+          onStop,
           onOpenFilePicker: openFilePicker,
           onRemoveAttachment: removeAttachment,
           onAddFiles: handleFiles,

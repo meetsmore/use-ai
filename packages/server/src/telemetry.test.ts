@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
-import { langfuse, pushTraceIdForRun, popTraceIdForRun, _resetTracing } from './instrumentation';
+import { langfuse, _resetTracing } from './instrumentation';
 import { startRunSpan, flushTelemetry } from './telemetry';
 
 describe('telemetry', () => {
@@ -29,34 +29,17 @@ describe('telemetry', () => {
       expect(result).toBe(42);
     });
 
-    test('end() cleans up trace IDs even when telemetry is disabled', () => {
-      pushTraceIdForRun('run-cleanup-end', 'trace-abc');
+    test('has no trace id when telemetry is disabled', () => {
+      const span = startRunSpan({ runId: 'run-1', sessionId: 'session-1' });
+      expect(span.traceId).toBeUndefined();
+    });
 
-      const span = startRunSpan({ runId: 'run-cleanup-end', sessionId: 'session-1' });
+    test('has no trace id when telemetry is on but no tracer provider is registered', () => {
+      langfuse.enabled = true;
+      const span = startRunSpan({ runId: 'run-1', sessionId: 'session-1' });
+      expect(span.active).toBe(true);
+      expect(span.traceId).toBeUndefined();
       span.end();
-
-      // Trace ID should have been cleaned up
-      expect(popTraceIdForRun('run-cleanup-end')).toBeUndefined();
-    });
-
-    test('endWithError() cleans up trace IDs even when telemetry is disabled', () => {
-      pushTraceIdForRun('run-cleanup-err', 'trace-def');
-
-      const span = startRunSpan({ runId: 'run-cleanup-err', sessionId: 'session-1' });
-      span.endWithError('something went wrong');
-
-      expect(popTraceIdForRun('run-cleanup-err')).toBeUndefined();
-    });
-
-    test('popTraceId() delegates to popTraceIdForRun', () => {
-      pushTraceIdForRun('run-pop', 'trace-xyz');
-
-      const span = startRunSpan({ runId: 'run-pop', sessionId: 'session-1' });
-      const traceId = span.popTraceId();
-
-      expect(traceId).toBe('trace-xyz');
-      // Second call returns undefined (already popped)
-      expect(span.popTraceId()).toBeUndefined();
     });
 
     test('recordError() does not throw when telemetry is disabled', () => {
@@ -84,13 +67,6 @@ describe('telemetry', () => {
 
       // Inactive span means OTEL spans were not created
       expect(span.active).toBe(false);
-    });
-  });
-
-  describe('popTraceId', () => {
-    test('returns undefined when no trace ID was pushed', () => {
-      const span = startRunSpan({ runId: 'run-no-trace', sessionId: 'session-1' });
-      expect(span.popTraceId()).toBeUndefined();
     });
   });
 

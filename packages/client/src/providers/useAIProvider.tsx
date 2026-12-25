@@ -1,48 +1,72 @@
-import React, { createContext, useContext, useState, useEffect, useLayoutEffect, ReactNode, useCallback, useRef, useMemo } from 'react';
-import type { UseAIConfig, AGUIEvent, AgentInfo, UseAIForwardedProps, EnabledFeatures } from '../types';
+import React, { createContext, useContext, useState, ReactNode, useCallback, useRef, useMemo } from 'react';
+import type { UseAIConfig, AgentInfo, FeedbackValue, UseAIForwardedProps, EnabledFeatures } from '../types';
 import { UseAIFloatingButton } from '../components/UseAIFloatingButton';
 import { UseAIChatPanel } from '../components/UseAIChatPanel';
 import { UseAIFloatingChatWrapper, CloseButton } from '../components/UseAIFloatingChatWrapper';
 import { __UseAIChatContext, type ChatUIContextValue } from '../components/UseAIChat';
-import { UseAIClient, type RunTarget } from '../client';
-import { convertToolsToDefinitions, type ToolsDefinition } from '../defineTool';
-import type { ChatRepository, Chat, ChatMetadata, CreateChatOptions, PersistedMessage, PersistedMessageContent } from './chatRepository/types';
+import type { UseAIClient } from '../client';
+import type { ToolsDefinition } from '../defineTool';
+import type { ChatRepository, Chat, ChatMetadata, CreateChatOptions, PersistedMessage } from './chatRepository/types';
 import { LocalStorageChatRepository } from './chatRepository/LocalStorageChatRepository';
-import type { FileAttachment, FileUploadConfig, FileProcessingState } from '../fileUpload/types';
-import { processAttachments, clearTransformationCache } from '../fileUpload/processAttachments';
-import { buildPersistedParts } from '../fileUpload/buildPersistedParts';
+import type { FileUploadConfig } from '../fileUpload/types';
 import { EmbedFileUploadBackend } from '../fileUpload/EmbedFileUploadBackend';
-import type { MultimodalContent } from '@meetsmore-oss/use-ai-core';
 import type { CommandRepository, SavedCommand } from '../commands/types';
-import { useChatManagement } from '../hooks/useChatManagement';
+import { useRepositoryScope } from '../hooks/useRepositoryScope';
+import { useConnection } from '../hooks/useConnection';
+import type { Connection, ConnectionHost } from './connection/connection';
+import type { ChatStatus, InitialChat } from './chat/chatStore';
+import type { RepositoryScopeHost } from './chat/repositoryScope';
+import type { ChatSaveStatus } from './chat/chatWriteQueue';
 import { useAgentSelection } from '../hooks/useAgentSelection';
 import { useCommandManagement } from '../hooks/useCommandManagement';
-import { useToolSystem, type RegisterToolsOptions } from '../hooks/useToolSystem';
+import { useToolRegistry, type RegisterToolsOptions } from '../hooks/useToolRegistry';
 import type { SubmitMode } from '../utils/keyboard';
 import { usePromptState } from '../hooks/usePromptState';
-import { useFeedback } from '../hooks/useFeedback';
-import { useServerEvents, type ChatStreamingPart } from '../hooks/useServerEvents';
-import { useMessageQueue, type SendMessageOptions } from '../hooks/useMessageQueue';
+import { NO_PARTS, type ChatStreamingPart } from './chat/runStream';
+import type { SendMessageOptions } from './chat/messageQueue';
 import { ThemeContext, StringsContext, defaultTheme, defaultStrings } from '../theme';
 import type { UseAITheme, UseAIStrings } from '../theme';
 import type { UseAIChatComponentOverrides } from '../components/chatSlots';
 import { ChatRenderersContext, type UseAIChatRenderers } from '../components/chatRenderers';
-import { logger, setDebugLogging } from '../utils/logger';
+import { setDebugLogging } from '../utils/logger';
 
-/** Stable identity so a hidden chat's streaming parts do not re-render consumers. */
-const EMPTY_STREAMING_PARTS: ChatStreamingPart[] = [];
+/** Logged once for a provider: a tool that sends without awaiting is fine, and would repeat it. */
+const SEND_DURING_TOOL_WARNING = '[use-ai] sendMessage() was called while a client tool is executing. '
+  + 'The message goes out after the run in flight ends. This is fine as long as the tool does not '
+  + 'await it: a tool that awaits sendMessage() waits for its own run to end, and never returns.';
 
 // ── Context Types ───────────────────────────────────────────────────────────
 
 /**
- * Chat management context (from useChatManagement hook).
+ * Chat management context (from the RepositoryScope of the repository in use).
  */
 export interface ChatContextValue {
-  /** The current chat ID */
+  /**
+   * The chat on screen: the one `get()`, `clear()` and `updateMetadata()` act on, and the one
+   * the next message goes to. `null` only while `status` is not `'ready'`.
+   */
   currentId: string | null;
+  /**
+   * Whether the chat can be used. `'initializing'` until the first chat is open (see
+   * `initialChat`), and again after `chatRepository` changes. `create` and `load` do not
+   * wait for it: they open their own chat. `sendMessage` to the displayed chat is rejected
+   * until it is `'ready'`.
+   */
+  status: ChatStatus;
+  /**
+   * Whether the open chats are saved in the chat repository. `'error'` after a failed save:
+   * the messages stay on screen, and the next save or `retrySave()` stores them.
+   */
+  saveStatus: ChatSaveStatus;
+  /** The error of the failed save when `saveStatus` is `'error'`, otherwise `null`. */
+  saveError: unknown;
+  /** The error that made `status` `'error'`, otherwise `null`. */
+  initError: unknown;
+  /** Saves again every chat whose last save failed. */
+  retrySave: () => void;
   /** Creates a new chat and switches to it */
   create: (options?: CreateChatOptions) => Promise<string>;
-  /** Loads an existing chat by ID */
+  /** Loads an existing chat by ID. Rejects when the chat does not exist or cannot be loaded. */
   load: (chatId: string) => Promise<void>;
   /** Deletes a chat by ID */
   delete: (chatId: string) => Promise<void>;
@@ -52,19 +76,24 @@ export interface ChatContextValue {
   clear: () => Promise<void>;
   /**
    * Programmatically send a message to the chat.
-   * Throws on failure (e.g., not connected).
+   * Rejects on failure (e.g., not connected). `isMessageNotAdded(error)` tells that the
+   * message is in no chat: also when no chat was open (`status` is not `'ready'`) or another
+   * chat was being opened (`load()` had not finished). Send it again then; `newChat: true`
+   * is not affected.
+   *
+   * Resolves when the message went to the server. A message waits for the run in flight to
+   * end, so do not await this in a client tool: the tool is part of that run, and the run
+   * cannot end before the tool returns. Call it without `await` there.
    */
   sendMessage: (message: string, options?: SendMessageOptions) => Promise<void>;
   /** Get the current chat object. Metadata is frozen to prevent accidental mutation. */
   get: () => Promise<Chat | null>;
   /**
-   * Update metadata for a chat, by default the current one.
+   * Update metadata for the current chat (`currentId`).
    * @param metadata Metadata to set/merge
    * @param overwrite If true, replaces all metadata instead of merging (default: false)
-   * @param chatId Chat to update. Pass `context.chat.id` from a file transformer: the user may
-   *               have switched chats while the file was processed.
    */
-  updateMetadata: (metadata: ChatMetadata, overwrite?: boolean, chatId?: string) => Promise<void>;
+  updateMetadata: (metadata: ChatMetadata, overwrite?: boolean) => Promise<void>;
 }
 
 /**
@@ -98,7 +127,7 @@ export interface CommandContextValue {
 }
 
 /**
- * Tool system context (from useToolSystem hook).
+ * Tool registry context (from useToolRegistry hook).
  */
 export interface ToolRegistryContextValue {
   /** Registers tools for a specific component */
@@ -130,9 +159,9 @@ export interface UseAIContextValue {
   serverUrl: string;
   /** Whether the client is connected to the server */
   connected: boolean;
-  /** The underlying WebSocket client instance */
+  /** The client of the connection to `serverUrl`. Another instance after `serverUrl` changes. `null` without a provider. */
   client: UseAIClient | null;
-  /** Tool system (registry, waiters, execution) */
+  /** Tool registry (registration and waiters) */
   tools: ToolRegistryContextValue;
   /** Prompt management */
   prompts: PromptsContextValue;
@@ -143,10 +172,12 @@ export interface UseAIContextValue {
   /** Command management */
   commands: CommandContextValue;
   /**
-   * Aborts the in-flight run, if any. Persists the partial response and
-   * leaves the conversation in a state where the user can send a follow-up.
+   * Stops the in-flight run, if any. The run ends at once, without waiting for the server:
+   * what it had answered is saved in its chat with a notice, and the next message can go
+   * out. Works also before the run went to the server; the `sendMessage()` of that run then
+   * rejects with an error named `AbortError`.
    */
-  abortRun: () => void;
+  stopRun: () => void;
 }
 
 /**
@@ -181,6 +212,11 @@ const noOpContextValue: UseAIContextValue = {
   },
   chat: {
     currentId: null,
+    status: 'initializing',
+    saveStatus: 'saved',
+    saveError: null,
+    initError: null,
+    retrySave: () => {},
     create: async () => '',
     load: async () => {},
     delete: async () => {},
@@ -203,7 +239,7 @@ const noOpContextValue: UseAIContextValue = {
     rename: async () => {},
     delete: async () => {},
   },
-  abortRun: () => {},
+  stopRun: () => {},
 };
 
 // ── Component Props ─────────────────────────────────────────────────────────
@@ -230,13 +266,17 @@ export interface ChatPanelProps {
   isOpen: boolean;
   /** Callback when the panel should close */
   onClose: () => void;
-  /** Callback when a message is sent */
-  onSendMessage: (message: string) => void;
   /**
-   * Aborts the in-flight run. No-op when no run is active.
+   * Sends a message. Resolves when the message's run went to the server. Rejects when it could not be sent;
+   * `isMessageNotAdded(error)` tells whether the text is not in the chat and should be put
+   * back into the input.
+   */
+  onSendMessage: (message: string) => Promise<void>;
+  /**
+   * Stops the in-flight run at once. No-op when no run is active.
    * Use this to wire a "stop" button while `loading` is true.
    */
-  onAbort: () => void;
+  onStop: () => void;
   /** Array of messages in the conversation */
   messages: PersistedMessage[];
   /** Whether the AI is currently processing */
@@ -299,8 +339,26 @@ export interface UseAIProviderOptions {
   /**
    * Custom chat repository for message persistence.
    * Defaults to LocalStorageChatRepository if not provided.
+   *
+   * Pass the same instance on every render (create it outside the component or with
+   * `useMemo`). When the instance changes (a migration, say: the same user moves from
+   * `localStorage` to a server), the provider drops the open chat, aborts a run in flight and
+   * starts again with the new repository's chats. The provider's children are not remounted.
+   * For another user or tenant, mount the provider again (`key`).
    */
   chatRepository?: ChatRepository;
+  /**
+   * Which chat to start with. Read on mount and when `chatRepository` changes.
+   *
+   * - `'latest'`: the most recently updated chat, or a new chat when there is none.
+   * - `'new'`: a new, empty chat.
+   * - `{ chatId }`: that chat, or a new chat when the repository does not have it.
+   *
+   * `chat.status` from `useAIContext()` is `'ready'` once the chat is open.
+   *
+   * @default 'latest'
+   */
+  initialChat?: InitialChat;
   /**
    * Provider function for forwarded props (telemetry metadata, MCP headers, etc.).
    * Called before each message is sent. Can be sync or async.
@@ -525,6 +583,7 @@ export function UseAIProvider({
   chatComponents,
   chatRenderers,
   chatRepository,
+  initialChat,
   forwardedPropsProvider,
   fileUploadConfig: fileUploadConfigProp,
   commandRepository,
@@ -538,7 +597,7 @@ export function UseAIProvider({
   debug = false,
 }: UseAIProviderProps) {
   // Set during render, not in an effect, so that the debug logs of the first
-  // effects (the client connection, for example) also follow the prop.
+  // effects (opening the connection, for example) also follow the prop.
   setDebugLogging(debug);
 
   const fileUploadConfig = fileUploadConfigProp === false
@@ -550,61 +609,103 @@ export function UseAIProvider({
 
   // ── Core State ──────────────────────────────────────────────────────────
 
-  const [connected, setConnected] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const [messages, setMessages] = useState<PersistedMessage[]>([]);
-  const [fileProcessingState, setFileProcessingState] = useState<FileProcessingState | null>(null);
 
   const handleSetChatOpen = useCallback((open: boolean) => {
     setIsChatOpen(open);
     onOpenChange?.(open);
   }, [onOpenChange]);
 
-  const clientRef = useRef<UseAIClient | null>(null);
-  const repositoryRef = useRef<ChatRepository>(
-    chatRepository || new LocalStorageChatRepository()
-  );
+  // The default repository is created once, so leaving `chatRepository` unset never looks
+  // like a change of repository.
+  const defaultRepositoryRef = useRef<ChatRepository | null>(null);
+  const repository = chatRepository
+    ?? (defaultRepositoryRef.current ??= new LocalStorageChatRepository());
 
   // ── Hooks ───────────────────────────────────────────────────────────────
 
-  const promptState = usePromptState({
-    systemPrompt,
-    clientRef,
-    connected,
-  });
+  const promptState = usePromptState({ systemPrompt });
 
-  const toolSystem = useToolSystem({
-    clientRef,
+  const toolRegistry = useToolRegistry({
     buildState: promptState.buildStateFromPrompts,
   });
 
-  const chatManagement = useChatManagement({
-    repository: repositoryRef.current,
-    clientRef,
-    messages,
-    setMessages,
-    connected,
+  // What lives as long as the page, as the scope of a repository reads it: the latest
+  // props, the connection in use, the registered tools, the selected agent. The object is
+  // the same on every render. The connection and the selected agent come from hooks that
+  // are called below: the scope reaches them through `pageRef`, when it uses them.
+  const latestRef = useRef({ strings, initialChat, fileUploadConfig, forwardedPropsProvider, handleSetChatOpen });
+  latestRef.current = { strings, initialChat, fileUploadConfig, forwardedPropsProvider, handleSetChatOpen };
+  const pageRef = useRef<{ getConnection: () => Connection | null; getSelectedAgent: () => string | null }>({
+    getConnection: () => null,
+    getSelectedAgent: () => null,
   });
+  const scopeHost = useRef<RepositoryScopeHost>({
+    client: () => pageRef.current.getConnection()?.client ?? null,
+    tools: toolRegistry.pageTools,
+    selectedAgent: () => pageRef.current.getSelectedAgent(),
+    strings: () => latestRef.current.strings,
+    initialChat: () => latestRef.current.initialChat ?? 'latest',
+    fileUploadConfig: () => latestRef.current.fileUploadConfig,
+    forwardedPropsProvider: () => latestRef.current.forwardedPropsProvider,
+    setOpen: open => latestRef.current.handleSetChatOpen(open),
+  }).current;
 
-  const serverEvents = useServerEvents({
-    toolSystem,
-    saveAIResponse: chatManagement.saveAIResponse,
-    strings,
-  });
+  // Everything about chats and runs is in the RepositoryScope of the repository in use. When
+  // `repository` becomes another instance, that scope is dropped and another is made.
+  //
+  // ORDER: `useRepositoryScope` is called before `useConnection`. When the provider unmounts
+  // the scope must be closed first: its run ends with its chat, and the `abort_run` for it
+  // goes out on a connection that is still open. The other way round the run would end as
+  // for a lost connection, with an error saved in its chat, and the server would not be
+  // told. React 16 cleans up a component's effects in the order its hooks are called, so
+  // there this order is what decides (see `useConnection`).
+  const {
+    state: chatState,
+    chats,
+    scopeKey,
+    getScope,
+    stopRun,
+    approveAll,
+    approveWithArgs,
+    rejectAll,
+    isToolExecuting,
+  } = useRepositoryScope(repository, scopeHost);
 
-  const feedback = useFeedback({
-    clientRef,
-    repository: repositoryRef.current,
-    getDisplayedChatId: () => chatManagement.displayedChatId,
-    setMessages,
-  });
+  // The connection to the server: its client, what the client is listened to for, and what
+  // the server said about itself. When the server URL becomes another one, that connection
+  // is dropped and another is made. It reads the page when it sends, and hands what it
+  // brings to the scope in use at that moment: it outlives a chat repository.
+  const connectionHost = useRef<ConnectionHost>({
+    page: toolRegistry.pageTools,
+    runs: getScope,
+  }).current;
+  const {
+    state: connectionState,
+    connection,
+    getConnection,
+  } = useConnection(transport ?? serverUrl!, connectionHost);
+  const { connected } = connectionState;
 
+  // Which agent a run goes to is the page's choice, and stays when the connection changes.
   const {
     availableAgents,
     defaultAgent,
     selectedAgent,
     setAgent,
-  } = useAgentSelection({ clientRef, connected, visibleAgentIds });
+    getSelectedAgent,
+  } = useAgentSelection({
+    serverAgents: connectionState.agents,
+    defaultAgent: connectionState.defaultAgent,
+    visibleAgentIds,
+  });
+  pageRef.current = { getConnection, getSelectedAgent };
+
+  /** Feedback on an answer: saved on the message in its chat, and sent to the server when it takes feedback. */
+  const submitFeedback = useCallback((messageId: string, traceId: string, feedback: FeedbackValue) => {
+    chats.setMessageFeedback(messageId, feedback);
+    getConnection()?.submitFeedback(messageId, traceId, feedback);
+  }, [chats, getConnection]);
 
   const {
     commands,
@@ -614,265 +715,62 @@ export function UseAIProvider({
     deleteCommand,
   } = useCommandManagement({ repository: commandRepository });
 
-  // ── Client Lifecycle ────────────────────────────────────────────────────
-
-  // Ref to always call the latest handleServerEvent from the stable subscription
-  const handleServerEventRef = useRef(serverEvents.handleServerEvent);
-  handleServerEventRef.current = serverEvents.handleServerEvent;
-
-  // Same pattern for handleDisconnect: the connection subscription is set up
-  // once per client lifecycle, but the handler closes over state that may
-  // change between renders.
-  const handleDisconnectRef = useRef(serverEvents.handleDisconnect);
-  handleDisconnectRef.current = serverEvents.handleDisconnect;
-
-  const resolvedServerUrl = transport?.url ?? serverUrl!;
-
-  useEffect(() => {
-    logger.debug('[UseAIProvider] Initializing client for', resolvedServerUrl);
-    // `transport` is deliberately not a dependency: an inline object must not
-    // re-create the client on every render.
-    const client = new UseAIClient(transport ?? serverUrl!);
-
-    const unsubscribeConnection = client.onConnectionStateChange((isConnected) => {
-      logger.debug('[UseAIProvider] Connection state changed:', isConnected);
-      setConnected(isConnected);
-      if (!isConnected) {
-        // The server destroys its session on disconnect (keyed by connection id),
-        // so any in-flight run is unrecoverable even after the transport reconnects.
-        // Reset UI state so the user can send a new message instead of being
-        // stuck in a permanent "loading" state.
-        handleDisconnectRef.current();
-      }
-    });
-
-    logger.debug('[UseAIProvider] Connecting...');
-    client.connect();
-
-    const unsubscribe = client.onEvent('globalChat', async (event: AGUIEvent) => {
-      await handleServerEventRef.current(client, event);
-    });
-
-    // Stable for the hook's lifetime (a useCallback with no changing deps).
-    const unsubscribeToolResult = client.onToolResult(serverEvents.handleToolResult);
-
-    clientRef.current = client;
-
-    return () => {
-      unsubscribeConnection();
-      unsubscribe();
-      unsubscribeToolResult();
-      client.disconnect();
-      // The connection subscription is already gone, so handleDisconnect does
-      // not run here. A tool still working for this client's run (a question
-      // waiting for the user) would otherwise wait forever.
-      toolSystem.endRun();
-    };
-  }, [serverUrl]);
-
-  // The file transformation cache is module-level and outlives the provider.
-  // Clear it on unmount so results from one session (for example, before a
-  // user switch that remounts the provider) are not reused in the next one.
-  useEffect(() => () => clearTransformationCache(), []);
-
-  // ── Tool Registration Sync ──────────────────────────────────────────────
-
-  const lastRegisteredToolsRef = useRef<string>('');
-
-  useEffect(() => {
-    const client = clientRef.current;
-    if (!client || !client.isConnected()) return;
-
-    if (!toolSystem.hasTools) {
-      // All tools were unregistered (e.g., page navigation).
-      // Clear stale tools from the client instance.
-      if (lastRegisteredToolsRef.current !== '') {
-        lastRegisteredToolsRef.current = '';
-        client.registerTools([]);
-        logger.debug('[Provider] All tools unregistered, clearing client tools');
-      }
-      return;
-    }
-
-    const toolKeys = Object.keys(toolSystem.aggregatedTools).sort().join(',');
-    if (toolKeys === lastRegisteredToolsRef.current) {
-      logger.debug('[Provider] Skipping re-registration, tools unchanged');
-      return;
-    }
-
-    lastRegisteredToolsRef.current = toolKeys;
-    logger.debug('[Provider] Registering tools:', toolKeys);
-
-    try {
-      const toolDefinitions = convertToolsToDefinitions(toolSystem.aggregatedTools);
-      logger.debug(`[Provider] Registering ${toolDefinitions.length} tools`);
-      client.registerTools(toolDefinitions);
-    } catch (err) {
-      console.error('Failed to register tools:', err);
-    }
-  }, [toolSystem.hasTools, toolSystem.aggregatedTools, connected]);
-
-  // ── Approvals Outside the Run's Chat ────────────────────────────────────
-
-  const { streamingChatIdRef, runFromChatRef } = serverEvents;
-  const displayedChatId = chatManagement.displayedChatId;
-  const { pendingApprovals, rejectAll } = toolSystem;
-  useLayoutEffect(() => {
-    if (pendingApprovals.length === 0) return;
-    if (!runFromChatRef.current) return;
-    // The run's chat is set when it is sent. It is null when the run was sent
-    // with no chat open.
-    const runChatId = streamingChatIdRef.current;
-    if (runChatId === displayedChatId) return;
-    logger.debug('[Provider] Rejecting approvals of a run in another chat:', runChatId);
-    rejectAll('The user switched to another chat');
-  }, [pendingApprovals, displayedChatId, streamingChatIdRef, runFromChatRef, rejectAll]);
-
-  // ── Abort ───────────────────────────────────────────────────────────────
-
-  const abortRun = useCallback(() => {
-    clientRef.current?.abortRun();
-  }, []);
+  const resolvedServerUrl = connection.url;
 
   // ── Message Sending ─────────────────────────────────────────────────────
 
-  const handleSendMessage = useCallback(async (message: string, attachments?: FileAttachment[], messageForwardedProps?: UseAIForwardedProps, hiddenText?: string, newChatId?: string) => {
-    if (!clientRef.current) return;
+  /**
+   * A message waits for the run in flight to end, so a client tool must not await a send:
+   * the run cannot end before the tool returns. A call made while a tool is executing is
+   * warned about.
+   */
+  const warnedSendDuringToolRef = useRef(false);
+  const warnSendDuringTool = useCallback(() => {
+    if (!isToolExecuting() || warnedSendDuringToolRef.current) return;
+    warnedSendDuringToolRef.current = true;
+    console.warn(SEND_DURING_TOOL_WARNING);
+  }, [isToolExecuting]);
 
-    serverEvents.clearStreamingParts();
-
-    // newChatId comes from sendMessage({ newChat: true }), which can call this before the
-    // provider re-renders with the chat it created.
-    const activatedChatId = chatManagement.activatePendingChat(newChatId);
-    const activeChatId = activatedChatId || chatManagement.currentChatId;
-
-    serverEvents.streamingChatIdRef.current = activeChatId;
-
-    // The run's chat, history and agent are captured here, before the first await. The user can
-    // switch chats while attachments are processed; everything below uses these values.
-    const client = clientRef.current;
-    const runTarget: RunTarget = {
-      threadId: activeChatId ?? client.threadId,
-      messages: [...client.messages],
-      agent: client.selectedAgent,
-    };
-    const chat = activeChatId ? await chatManagement.getChat(activeChatId) : null;
-    if (chat?.agent) {
-      runTarget.agent = chat.agent;
-    }
-
-    const messageParts = message.trim() ? [{ type: 'text' as const, text: message }] : [];
-    let persistedContent: PersistedMessageContent = message;
-    let multimodalContent: MultimodalContent[] | undefined;
-
-    if (attachments && attachments.length > 0) {
-      serverEvents.setLoading(true);
-
-      let fileContent: MultimodalContent[];
-      try {
-        fileContent = await processAttachments(attachments, {
-          getCurrentChat: async () => chat,
-          backend: fileUploadConfig?.backend,
-          transformers: fileUploadConfig?.transformers,
-          onFileProgress: (_fileId, state) => {
-            setFileProcessingState(state);
-          },
-        });
-      } catch (error) {
-        serverEvents.setLoading(false);
-        throw error;
-      } finally {
-        setFileProcessingState(null);
-      }
-
-      // Persist the transformed text alongside attachment metadata so the
-      // full context survives a localStorage rehydration. See
-      // docs/plans/bugfix-transformed-file-persistence.md.
-      persistedContent = buildPersistedParts(message, attachments, fileContent);
-
-      multimodalContent = [...messageParts, ...fileContent];
-    }
-
-    if (hiddenText?.trim()) {
-      persistedContent = [
-        { type: 'hidden_text', text: hiddenText },
-        ...(Array.isArray(persistedContent) ? persistedContent : messageParts),
-      ];
-      multimodalContent = [{ type: 'text', text: hiddenText }, ...(multimodalContent ?? messageParts)];
-    }
-
-    if (activeChatId) {
-      await chatManagement.saveUserMessage(activeChatId, persistedContent);
-    }
-    serverEvents.setLoading(true);
-
-    // Reload by the same id: a transformer may have updated the chat's metadata during the upload.
-    const chatForProps = activeChatId && attachments && attachments.length > 0
-      ? await chatManagement.getChat(activeChatId)
-      : chat;
-    const providerResult = forwardedPropsProvider ? forwardedPropsProvider({ chatId: activeChatId, chat: chatForProps }) : {};
-    const providerProps = providerResult instanceof Promise ? await providerResult : providerResult;
-
-    const mergedForwardedProps = {
-      ...providerProps,
-      ...messageForwardedProps,
-    };
-
-    // Set only once the run is sent, so a send that fails earlier does not make a later
-    // generate() run look like one from the chat.
-    serverEvents.runFromChatRef.current = true;
-    try {
-      await client.sendPrompt(
-        message,
-        multimodalContent,
-        Object.keys(mergedForwardedProps).length > 0
-          ? mergedForwardedProps
-          : undefined,
-        runTarget
-      );
-    } catch (error) {
-      serverEvents.runFromChatRef.current = false;
-      throw error;
-    }
-  }, [chatManagement, serverEvents, fileUploadConfig, forwardedPropsProvider]);
-
-  // ── Message Queue (programmatic sendMessage) ────────────────────────────
-
-  const messageQueue = useMessageQueue({
-    sendFn: handleSendMessage,
-    createNewChat: chatManagement.createNewChat,
-    setOpen: handleSetChatOpen,
-    connected,
-    loading: serverEvents.loading,
-    hasPendingApproval: toolSystem.pendingApprovals.length > 0,
-  });
+  /** Sends a message from the chat UI: resolves when its run went to the server. */
+  const handleSendMessage = useCallback((...args: Parameters<typeof chats.send>): Promise<void> => {
+    warnSendDuringTool();
+    return chats.send(...args);
+  }, [chats, warnSendDuringTool]);
 
   // ── Context Values ──────────────────────────────────────────────────────
 
   const value: UseAIContextValue = {
     serverUrl: resolvedServerUrl,
     connected,
-    client: clientRef.current,
+    client: connection.client,
     tools: {
-      register: toolSystem.registerTools,
-      unregister: toolSystem.unregisterTools,
-      signalReady: toolSystem.signalReady,
-      registerWaiter: toolSystem.registerWaiter,
-      unregisterWaiter: toolSystem.unregisterWaiter,
+      register: toolRegistry.registerTools,
+      unregister: toolRegistry.unregisterTools,
+      signalReady: toolRegistry.signalReady,
+      registerWaiter: toolRegistry.registerWaiter,
+      unregisterWaiter: toolRegistry.unregisterWaiter,
     },
     prompts: {
       update: promptState.updatePrompt,
     },
     chat: {
-      currentId: chatManagement.currentChatId,
-      create: chatManagement.createNewChat,
-      load: chatManagement.loadChat,
-      delete: chatManagement.deleteChat,
-      list: chatManagement.listChats,
-      clear: chatManagement.clearCurrentChat,
-      sendMessage: messageQueue.sendMessage,
-      get: chatManagement.getCurrentChat,
-      updateMetadata: chatManagement.updateMetadata,
+      currentId: chatState.displayedChatId,
+      status: chatState.status,
+      saveStatus: chatState.saveStatus,
+      saveError: chatState.saveError,
+      initError: chatState.initError,
+      retrySave: chats.retrySave,
+      create: chats.createNewChat,
+      load: chats.loadChat,
+      delete: chats.deleteChat,
+      list: chats.listChats,
+      clear: chats.clearCurrentChat,
+      sendMessage: (message, options) => {
+        warnSendDuringTool();
+        return chats.sendMessage(message, options);
+      },
+      get: chats.getCurrentChat,
+      updateMetadata: chats.updateMetadata,
     },
     agents: {
       available: availableAgents,
@@ -887,39 +785,49 @@ export function UseAIProvider({
       rename: renameCommand,
       delete: deleteCommand,
     },
-    abortRun,
+    stopRun,
   };
 
   // ── Chat UI ─────────────────────────────────────────────────────────────
 
-  const effectiveStreamingMessageId = serverEvents.streamingChatIdRef.current === chatManagement.displayedChatId
-    ? serverEvents.streamingMessageId : null;
-  const effectiveStreamingParts = serverEvents.streamingChatIdRef.current === chatManagement.displayedChatId
-    ? serverEvents.streamingParts : EMPTY_STREAMING_PARTS;
-  const effectiveFileProcessing = serverEvents.streamingChatIdRef.current === chatManagement.displayedChatId
-    ? fileProcessingState : null;
-  const loadingInCurrentChat = serverEvents.loading
-    && serverEvents.streamingChatIdRef.current === chatManagement.displayedChatId;
+  // What the run streams is shown only in the run's chat.
+  const { messages, runInDisplayedChat, pendingApprovals } = chatState;
+  const effectiveStreamingMessageId = runInDisplayedChat ? chatState.streamingMessageId : null;
+  const effectiveStreamingParts = runInDisplayedChat ? chatState.streamingParts : NO_PARTS;
+  const effectiveFileProcessing = runInDisplayedChat ? chatState.fileProcessing : null;
+  // A run is in flight from the moment its message is accepted until it ends.
+  const loading = chatState.runInFlight;
+  const loadingInCurrentChat = loading && runInDisplayedChat;
 
   const chatUIContextValue: ChatUIContextValue = {
     connected,
-    loading: serverEvents.loading,
+    loading,
     loadingInCurrentChat,
     sendMessage: handleSendMessage,
-    abortRun,
+    stopRun,
     messages,
     streamingMessageId: effectiveStreamingMessageId,
     streamingParts: effectiveStreamingParts,
     suggestions: promptState.aggregatedSuggestions,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    transformFiles: chats.transformFiles,
     history: {
-      currentId: chatManagement.displayedChatId,
-      create: chatManagement.createNewChat,
-      load: chatManagement.loadChat,
-      delete: chatManagement.deleteChat,
-      list: chatManagement.listChats,
-      get: chatManagement.getCurrentChat,
+      currentId: chatState.displayedChatId,
+      create: chats.createNewChat,
+      load: chats.loadChat,
+      delete: chats.deleteChat,
+      list: chats.listChats,
+      get: chats.getCurrentChat,
+    },
+    save: {
+      status: chatState.saveStatus,
+      retry: chats.retrySave,
+    },
+    init: {
+      status: chatState.status,
+      acceptsMessages: chatState.acceptsMessages,
+      retry: chats.retryInitialization,
     },
     agents: {
       available: availableAgents,
@@ -939,20 +847,21 @@ export function UseAIProvider({
       setOpen: handleSetChatOpen,
     },
     tools: {
-      executing: serverEvents.executingTool,
+      executing: chatState.executingTool,
       pending: {
-        tools: toolSystem.pendingApprovals,
-        approveAll: toolSystem.approveAll,
-        approveWithArgs: toolSystem.approveWithArgs,
-        rejectAll: toolSystem.rejectAll,
+        tools: pendingApprovals,
+        approveAll,
+        approveWithArgs,
+        rejectAll,
       },
     },
     feedback: {
-      enabled: feedback.enabled,
-      submit: feedback.submitFeedback,
+      enabled: connectionState.langfuseEnabled,
+      submit: submitFeedback,
     },
     submitMode,
     components: chatComponents,
+    scopeKey,
   };
 
   // Keyed on the inner map, so an inline `chatRenderers={{ codeBlocks }}` does
@@ -969,18 +878,24 @@ export function UseAIProvider({
 
   const chatPanelProps = {
     onSendMessage: handleSendMessage,
-    onAbort: abortRun,
+    onStop: stopRun,
     messages,
-    loading: serverEvents.loading,
+    loading,
     loadingInCurrentChat,
     connected,
     streamingMessageId: effectiveStreamingMessageId,
     streamingParts: effectiveStreamingParts,
-    currentChatId: chatManagement.displayedChatId,
-    onNewChat: chatManagement.createNewChat,
-    onLoadChat: chatManagement.loadChat,
-    onDeleteChat: chatManagement.deleteChat,
-    onListChats: chatManagement.listChats,
+    currentChatId: chatState.displayedChatId,
+    onNewChat: chats.createNewChat,
+    onLoadChat: chats.loadChat,
+    onDeleteChat: chats.deleteChat,
+    onListChats: chats.listChats,
+    onGetChat: chats.getCurrentChat,
+    saveStatus: chatState.saveStatus,
+    onRetrySave: chats.retrySave,
+    chatStatus: chatState.status,
+    chatAcceptsMessages: chatState.acceptsMessages,
+    onRetryChatLoad: chats.retryInitialization,
     suggestions: promptState.aggregatedSuggestions,
     availableAgents,
     defaultAgent,
@@ -988,18 +903,19 @@ export function UseAIProvider({
     onAgentChange: setAgent,
     fileUploadConfig,
     fileProcessing: effectiveFileProcessing,
+    onTransformFiles: chats.transformFiles,
     commands,
     onSaveCommand: saveCommand,
     enabledFeatures,
     onRenameCommand: renameCommand,
     onDeleteCommand: deleteCommand,
-    executingTool: serverEvents.executingTool,
-    feedbackEnabled: feedback.enabled,
-    onFeedback: feedback.submitFeedback,
-    pendingApprovals: toolSystem.pendingApprovals,
-    onApproveToolCall: toolSystem.pendingApprovals.length > 0 ? toolSystem.approveAll : undefined,
-    onApproveToolCallWithArgs: toolSystem.pendingApprovals.length > 0 ? toolSystem.approveWithArgs : undefined,
-    onRejectToolCall: toolSystem.pendingApprovals.length > 0 ? toolSystem.rejectAll : undefined,
+    executingTool: chatState.executingTool,
+    feedbackEnabled: connectionState.langfuseEnabled,
+    onFeedback: submitFeedback,
+    pendingApprovals,
+    onApproveToolCall: pendingApprovals.length > 0 ? approveAll : undefined,
+    onApproveToolCallWithArgs: pendingApprovals.length > 0 ? approveWithArgs : undefined,
+    onRejectToolCall: pendingApprovals.length > 0 ? rejectAll : undefined,
     submitMode,
     components: chatComponents,
   };
@@ -1009,6 +925,9 @@ export function UseAIProvider({
     return (
       <UseAIFloatingChatWrapper isOpen={isChatOpen} onClose={() => handleSetChatOpen(false)}>
         <UseAIChatPanel
+          // What the panel keeps itself (the list of chats it fetched, a notice, the files
+          // and the text waiting to be sent) is of the repository it was written under.
+          key={scopeKey}
           {...chatPanelProps}
           closeButton={<CloseButton onClick={() => handleSetChatOpen(false)} />}
         />
@@ -1020,12 +939,15 @@ export function UseAIProvider({
     if (!CustomChat) return null;
     return (
       <CustomChat
+        // Mounted again for another repository, like the built-in chat: what it keeps itself
+        // (a draft, an open menu, a list it fetched) belongs to the repository it was made for.
+        key={scopeKey}
         isOpen={isChatOpen}
         onClose={() => handleSetChatOpen(false)}
         onSendMessage={handleSendMessage}
-        onAbort={abortRun}
+        onStop={stopRun}
         messages={messages}
-        loading={serverEvents.loading}
+        loading={loading}
         connected={connected}
         streamingParts={effectiveStreamingParts}
         streamingMessageId={effectiveStreamingMessageId}

@@ -31,22 +31,36 @@ export function DefaultHeader({
 
   const handleNewChat = async () => {
     if (onNewChat) {
-      await onNewChat();
+      try {
+        await onNewChat();
+      } catch (error) {
+        // The displayed chat stays as it is.
+        console.error('[use-ai] Failed to create a chat:', error);
+      }
     }
   };
 
   const handleDeleteChat = async () => {
     if (onDeleteChat && currentChatId && confirm(strings.header.deleteConfirm)) {
-      await onDeleteChat(currentChatId);
-      if (onNewChat) {
-        await onNewChat();
+      try {
+        await onDeleteChat(currentChatId);
+      } catch (error) {
+        // The chat was not deleted: it is listed again, and the new chat stays on screen.
+        console.error('[use-ai] Failed to delete chat:', error);
       }
+      // No new chat is asked for here: deleting the displayed chat opens one in its place,
+      // and a message may already have been sent to it.
     }
   };
 
   const handleLoadChat = async (chatId: string) => {
     if (onLoadChat) {
-      await onLoadChat(chatId);
+      try {
+        await onLoadChat(chatId);
+      } catch (error) {
+        // The displayed chat stays as it is.
+        console.error('[use-ai] Failed to load chat:', error);
+      }
       chatHistoryDropdown.close();
     }
   };
@@ -70,7 +84,14 @@ export function DefaultHeader({
           <button
             data-testid="chat-history-dropdown-button"
             onClick={async () => {
-              const chats = await onListChats();
+              let chats: Awaited<ReturnType<typeof onListChats>>;
+              try {
+                chats = await onListChats();
+              } catch (error) {
+                // The repository did not answer: the list stays closed.
+                console.error('[use-ai] Could not list the chats:', error);
+                return;
+              }
               setChatHistory(chats);
               chatHistoryDropdown.toggle();
             }}

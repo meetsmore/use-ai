@@ -160,7 +160,7 @@ describe('Agent System', () => {
         events.emit({
           type: EventType.RUN_STARTED,
           runId: input.runId,
-          threadId: input.session.threadId,
+          threadId: input.threadId,
           input: input.originalInput,
         });
 
@@ -188,7 +188,7 @@ describe('Agent System', () => {
         events.emit({
           type: EventType.RUN_FINISHED,
           runId: input.runId,
-          threadId: input.session.threadId,
+          threadId: input.threadId,
           timestamp: Date.now(),
         });
 

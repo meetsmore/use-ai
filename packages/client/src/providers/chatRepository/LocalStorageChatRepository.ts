@@ -1,11 +1,8 @@
 import type {
   Chat,
-  ChatMetadata,
   ChatRepository,
-  CreateChatOptions,
   ListChatsOptions,
 } from './types';
-import { generateChatId } from './types';
 
 const STORAGE_KEY_PREFIX = 'use-ai:chat:';
 const STORAGE_INDEX_KEY = 'use-ai:chat-index';
@@ -20,7 +17,7 @@ const MAX_CHATS = 20;
  * - `use-ai:chat:{id}`: Individual chat data
  *
  * Storage limit: Only the most recent 20 chats are kept by default.
- * When creating a new chat, the oldest chat (by updatedAt) is automatically deleted if the limit is reached.
+ * When a new chat is saved, the oldest chat (by updatedAt) is automatically deleted if the limit is reached.
  *
  * @example
  * ```typescript
@@ -44,29 +41,6 @@ export class LocalStorageChatRepository implements ChatRepository {
   constructor(storage: Storage = localStorage, maxChats: number = MAX_CHATS) {
     this.storage = storage;
     this.maxChats = maxChats;
-  }
-
-  async createChat(options?: CreateChatOptions): Promise<string> {
-    const id = generateChatId();
-    const now = new Date();
-
-    const chat: Chat = {
-      id,
-      title: options?.title,
-      messages: [],
-      createdAt: now,
-      updatedAt: now,
-      metadata: options?.metadata,
-      agent: options?.agent,
-    };
-
-    // Enforce max chats limit by deleting oldest chat if needed
-    await this.enforceMaxChatsLimit();
-
-    await this.saveChat(chat);
-    await this.addToIndex(id);
-
-    return id;
   }
 
   async loadChat(id: string): Promise<Chat | null> {
@@ -95,15 +69,28 @@ export class LocalStorageChatRepository implements ChatRepository {
     }
   }
 
-  async saveChat(chat: Chat): Promise<void> {
+  /** Saves run one at a time: each reads the index, awaits, and writes it. */
+  private saving: Promise<void> = Promise.resolve();
+
+  saveChat(chat: Chat): Promise<void> {
+    const saved = this.saving.then(() => this.store(chat));
+    this.saving = saved.catch(() => {});
+    return saved;
+  }
+
+  private async store(chat: Chat): Promise<void> {
     try {
       const key = this.getChatKey(chat.id);
+      const isNew = !(await this.getIndex()).includes(chat.id);
+      // Make room for a new chat by deleting the oldest one if needed
+      if (isNew) await this.enforceMaxChatsLimit();
       const data = JSON.stringify({
         ...chat,
         updatedAt: new Date(),
       });
 
       this.storage.setItem(key, data);
+      if (isNew) await this.addToIndex(chat.id);
     } catch (error) {
       console.error(`Failed to save chat ${chat.id}:`, error);
       throw new Error(`Failed to save chat: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -165,16 +152,6 @@ export class LocalStorageChatRepository implements ChatRepository {
       console.error('Failed to clear all chats:', error);
       throw new Error(`Failed to clear all chats: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
-  }
-
-  async updateMetadata(id: string, metadata: ChatMetadata, overwrite = false): Promise<void> {
-    const chat = await this.loadChat(id);
-    if (!chat) {
-      throw new Error(`Chat not found: ${id}`);
-    }
-
-    chat.metadata = overwrite ? metadata : { ...chat.metadata, ...metadata };
-    await this.saveChat(chat);
   }
 
   private getChatKey(id: string): string {

@@ -3,6 +3,7 @@ import { UseAIClient } from './client';
 import { EventType } from '@meetsmore-oss/use-ai-core';
 import type { AGUIEvent, Message } from './types';
 import { extractTurnMessages } from './utils/messageConversion';
+import { deliverToRun } from '../test/deliver-to-run';
 
 /**
  * Integration test: multi-step agent run context preservation.
@@ -24,8 +25,7 @@ describe('Multi-step context preservation (integration)', () => {
   });
 
   function emit(client: UseAIClient, events: AGUIEvent[]) {
-    const handle = (client as unknown as { handleEvent(e: AGUIEvent): void }).handleEvent.bind(client);
-    for (const event of events) handle(event);
+    for (const event of events) deliverToRun(client, event);
   }
 
   /** Simulates a 3-step run: text+tool → text+tool → text (final) */
@@ -71,7 +71,7 @@ describe('Multi-step context preservation (integration)', () => {
   it('assembles per-step messages: 3-step run produces 5 messages with correct text+toolCall pairs', () => {
     emitThreeStepRun(client);
 
-    const msgs = client.messages;
+    const msgs = client.runMessages;
     expect(msgs).toHaveLength(5);
 
     // Step 0: assistant(text + toolCalls)
@@ -116,8 +116,8 @@ describe('Multi-step context preservation (integration)', () => {
       }
     };
 
-    // 2nd run: sendPrompt adds user message + calls send('run_agent', { messages })
-    client.sendPrompt('What did you find?');
+    // 2nd run: the first run's messages are its history. sendPrompt adds the user message.
+    client.sendPrompt('What did you find?', undefined, undefined, { threadId: 't', messages: [...client.runMessages], agent: null });
 
     expect(capturedPayload).not.toBeNull();
     const messages = capturedPayload!.messages;
@@ -164,7 +164,7 @@ describe('Multi-step context preservation (integration)', () => {
   it('extractTurnMessages + final content have no text duplication', () => {
     emitThreeStepRun(client);
 
-    const turnMessages = extractTurnMessages(client.messages as Message[], 0);
+    const turnMessages = extractTurnMessages(client.runMessages as Message[]);
     const finalContent = client.currentMessageContent;
 
     // Collect all text from turnMessages
@@ -216,7 +216,7 @@ describe('Multi-step context preservation (integration)', () => {
       { type: EventType.RUN_FINISHED, threadId: 't', runId: 'run-1', timestamp: Date.now() },
     ]);
 
-    const msgs = client.messages;
+    const msgs = client.runMessages;
     expect(msgs).toHaveLength(3);
     expect(msgs[0].role).toBe('assistant');
     expect(msgs[0].content).toBe('Calling tool.');

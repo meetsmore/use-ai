@@ -13,6 +13,12 @@ export const defaultStrings = {
     newChat: 'New Chat',
     /** Delete chat confirmation message */
     deleteConfirm: 'Delete this chat from history?',
+    /** Shown above the input when a chat from the history could not be opened */
+    loadFailed: 'The chat could not be opened.',
+    /** Shown above the input when a chat could not be deleted */
+    deleteFailed: 'The chat could not be deleted.',
+    /** Shown above the input when a new chat could not be created */
+    newChatFailed: 'A new chat could not be created.',
     /** Delete button tooltip */
     deleteChat: 'Delete Chat',
     /** Connection status: online */
@@ -109,6 +115,24 @@ export const defaultStrings = {
     CONNECTION_LOST: 'The connection was lost. Please send your message again.',
     /** Error for unknown/unexpected errors */
     UNKNOWN_ERROR: 'An unexpected error occurred. Please try again.',
+  },
+
+  // Saving the chat history
+  save: {
+    /** Shown above the input when the chat could not be saved */
+    failed: 'This chat could not be saved.',
+    /** Button that saves the chat again */
+    retry: 'Retry',
+  },
+
+  // Sending a message and opening the chat
+  send: {
+    /** Shown above the input when a message could not be sent */
+    failed: 'The message could not be sent.',
+    /** Shown above the input when the chat could not be loaded from the chat repository */
+    chatLoadFailed: 'The chat could not be loaded.',
+    /** Button that loads the chat again */
+    retry: 'Retry',
   },
 
   // Non-error notices shown as system-style bubbles

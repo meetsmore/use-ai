@@ -63,10 +63,15 @@ Plugins add more. See `UseAIClientMessage` in `@meetsmore-oss/use-ai-core` for e
 The server sends one AG-UI event per frame. Each event has a `type` field.
 
 ```json
-{ "type": "RUN_STARTED", "threadId": "...", "runId": "...", "timestamp": 1700000000000 }
-{ "type": "TEXT_MESSAGE_CONTENT", "messageId": "...", "delta": "Hello" }
-{ "type": "RUN_FINISHED", "threadId": "...", "runId": "..." }
+{ "type": "RUN_STARTED", "threadId": "...", "runId": "...", "traceId": "...", "timestamp": 1700000000000 }
+{ "type": "TEXT_MESSAGE_CONTENT", "messageId": "...", "delta": "Hello", "runId": "..." }
+{ "type": "RUN_FINISHED", "threadId": "...", "runId": "...", "traceId": "..." }
 ```
+
+Every event of a run has `runId`, the id from the `run_agent` frame. A connection can carry
+the end of one run and the start of the next at the same time; the client tells their events
+apart by it. `RUN_STARTED` and `RUN_FINISHED` have `traceId` when the server traces the run
+(feedback on the answer is sent with it, also for a run the user stopped).
 
 Two payloads are not AG-UI events. The server sends them as AG-UI `CUSTOM` events, once, after the connection opens.
 
@@ -136,5 +141,9 @@ Implement `UseAITransport` to carry the same messages over something else. Deliv
 ```typescript
 import { UseAIClient, type UseAITransport } from '@meetsmore-oss/use-ai-client';
 
-const client = new UseAIClient(myTransport);
+// The second argument is where the client reads the tools and the state when it sends.
+const client = new UseAIClient(myTransport, {
+  tools: () => [],
+  state: () => null,
+});
 ```

@@ -8,6 +8,10 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './test',
   fullyParallel: false,
+  forbidOnly: !!process.env.CI,
+  // Some checks are about time (a run that ends at once, a chat that is ready without the
+  // repository), and a CI runner can be slow.
+  retries: process.env.CI ? 2 : 0,
   workers: 1,
   reporter: [['dot']],
   use: { baseURL: 'http://localhost:3000' },

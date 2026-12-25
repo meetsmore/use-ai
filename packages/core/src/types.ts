@@ -268,6 +268,21 @@ export interface ToolCallStartExtensions {
   annotations?: ToolAnnotations;
 }
 
+/**
+ * use-ai extension to the AG-UI RunStartedEvent and RunFinishedEvent.
+ */
+export interface RunTraceExtensions {
+  /**
+   * The trace of the run (the Langfuse trace ID), when the server traces. Feedback on the
+   * run's answer is sent with it. Absent when the run is not traced. `runId` is the run's id
+   * on every event and is never a trace id.
+   *
+   * It comes with RUN_STARTED, so the page has it for a run that does not finish (the user
+   * stops it), and again with RUN_FINISHED.
+   */
+  traceId?: string;
+}
+
 // ============================================================================
 // Tool Approval Events (use-ai extension)
 // ============================================================================
@@ -430,7 +445,7 @@ export interface FeedbackMessage {
   data: {
     /** Client-side message ID for local state updates */
     messageId: string;
-    /** Langfuse trace ID (runId from RUN_FINISHED event) */
+    /** Langfuse trace ID (`traceId` of the run's RUN_STARTED and RUN_FINISHED) */
     traceId: string;
     /** Feedback value: 'upvote' for positive, 'downvote' for negative, null to remove */
     feedback: FeedbackValue;

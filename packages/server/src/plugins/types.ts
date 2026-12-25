@@ -27,11 +27,7 @@ export interface BeforeRunAgentResult {
  * `originalInput`.
  */
 export interface BeforeRunAuthorizedInput {
-  /**
-   * The client session context. `threadId` and `currentRunId` are already set for this
-   * run; `tools` and `state` still hold the previous run's values (read them from
-   * `originalInput`).
-   */
+  /** The client connection's context. The run's thread, tools and state are in `originalInput`. */
   session: ClientSession;
   /** The unique identifier for this run */
   runId: string;

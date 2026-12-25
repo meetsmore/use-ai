@@ -21,6 +21,7 @@
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:debug": "playwright test --debug",
+    "test:e2e:mock": "USE_AI_ENABLE_MOCK_AGENT=true MULTI_CHAT_MOCK_AGENT=1 playwright test -c playwright.mock.config.ts test/remote-storage.e2e.test.ts test/multi-chat.e2e.test.ts test/empty-reasoning.e2e.test.ts",
     "test:e2e:react-16": "./scripts/test-react16.sh"
   },
   "dependencies": {

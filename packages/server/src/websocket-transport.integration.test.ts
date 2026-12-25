@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeAll, afterAll } from 'bun:test';
-import { UseAIClient, WebSocketTransport } from '@meetsmore-oss/use-ai-client';
+import { UseAIClient, WebSocketTransport, type ToolDefinition } from '@meetsmore-oss/use-ai-client';
 import { UseAIServer } from './server';
 import { EventType } from '@meetsmore-oss/use-ai-core';
 import type { AGUIEvent } from './types';
@@ -20,10 +20,26 @@ import { AISDKAgent } from './agents/AISDKAgent';
 
 const RUNTIMES: ('bun' | 'node')[] = ['bun', 'node'];
 
-function connectClient(port: number): Promise<{ client: UseAIClient; events: AGUIEvent[] }> {
-  const client = new UseAIClient(new WebSocketTransport(`ws://localhost:${port}`));
+/** What the server said about its agents on a connection. Empty until it says. */
+interface AgentsPayload {
+  agents: Array<{ id: string }>;
+  defaultAgent: string | null;
+}
+
+function connectClient(
+  port: number,
+  tools: ToolDefinition[] = [],
+): Promise<{ client: UseAIClient; events: AGUIEvent[]; said: AgentsPayload }> {
+  const client = new UseAIClient(new WebSocketTransport(`ws://localhost:${port}`), {
+    tools: () => tools,
+    state: () => null,
+  });
   const events: AGUIEvent[] = [];
   client.onEvent('test', event => events.push(event));
+  const said: AgentsPayload = { agents: [], defaultAgent: null };
+  client.onServerInfo((info) => {
+    if ('agents' in info) Object.assign(said, info);
+  });
 
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Timed out connecting')), 5000);
@@ -31,7 +47,7 @@ function connectClient(port: number): Promise<{ client: UseAIClient; events: AGU
       if (!connected) return;
       clearTimeout(timeout);
       unsubscribe();
-      resolve({ client, events });
+      resolve({ client, events, said });
     });
     client.connect();
   });
@@ -63,20 +79,18 @@ describe.each(RUNTIMES)('WebSocketTransport against a real server: %s runtime', 
   });
 
   test('receives the agents list on connection', async () => {
-    const { client } = await connectClient(port);
+    const { client, said } = await connectClient(port);
 
-    await waitFor(() => client.availableAgents.length > 0, 'the agents payload');
+    await waitFor(() => said.agents.length > 0, 'the agents payload');
 
-    expect(client.availableAgents.map(a => a.id)).toEqual(['test-agent']);
-    expect(client.defaultAgent).toBe('test-agent');
+    expect(said.agents.map(a => a.id)).toEqual(['test-agent']);
+    expect(said.defaultAgent).toBe('test-agent');
 
     client.disconnect();
   });
 
   test('runs a full turn: prompt → tool call → tool result → RUN_FINISHED', async () => {
-    const { client, events } = await connectClient(port);
-
-    client.registerTools([
+    const { client, events } = await connectClient(port, [
       {
         name: 'addTodo',
         description: 'Add a todo item',
@@ -114,7 +128,7 @@ describe.each(RUNTIMES)('WebSocketTransport against a real server: %s runtime', 
     expect(text).toBe('Added it.');
 
     // The conversation the client assembled from the stream is the ordinary one.
-    expect(client.messages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(client.runMessages.map(m => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
 
     client.disconnect();
   });
@@ -132,8 +146,8 @@ describe.each(RUNTIMES)('WebSocketTransport against a real server: %s runtime', 
     await new Promise((r) => setTimeout(r, 100));
     raw.close();
 
-    const { client } = await connectClient(port);
-    await waitFor(() => client.availableAgents.length > 0, 'the agents payload');
+    const { client, said } = await connectClient(port);
+    await waitFor(() => said.agents.length > 0, 'the agents payload');
     client.disconnect();
   });
 
@@ -142,7 +156,7 @@ describe.each(RUNTIMES)('WebSocketTransport against a real server: %s runtime', 
     const second = await connectClient(port);
 
     await waitFor(
-      () => first.client.availableAgents.length > 0 && second.client.availableAgents.length > 0,
+      () => first.said.agents.length > 0 && second.said.agents.length > 0,
       'both agent payloads',
     );
 

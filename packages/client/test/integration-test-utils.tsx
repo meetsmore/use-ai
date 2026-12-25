@@ -7,7 +7,8 @@
 import React, { useMemo } from 'react';
 import { SocketServerMock } from 'socket.io-mock-ts';
 import { mock } from 'bun:test';
-import { UseAIProvider } from '../src/providers/useAIProvider';
+import { UseAIProvider as RealUseAIProvider, useAIContext } from '../src/providers/useAIProvider';
+import type { UseAIProviderProps } from '../src/providers/useAIProvider';
 import type { AGUIEvent } from '../src/types';
 import { EventType } from '../src/types';
 
@@ -80,18 +81,60 @@ export function simulateEvent(event: AGUIEvent): void {
     throw new Error('Mock server not initialized. Call setupMockWebSocket first.');
   }
 
-  // Emit the event to the client
-  mockServer.emit('event', event);
+  // Emit the event to the client, as an event of the run that was sent last: the server
+  // puts the run's id on every event of a run.
+  const runId = findAllSentMessages('run_agent').at(-1)?.data?.runId;
+  mockServer.emit('event', runId ? { ...event, runId } : event);
+}
+
+/** The context of the provider that is mounted, for {@link startRun}. */
+let mounted: ReturnType<typeof useAIContext> | null = null;
+
+function ContextProbe() {
+  mounted = useAIContext();
+  return null;
 }
 
 /**
- * Simulate a tool call sequence
+ * UseAIProvider, with a probe that keeps its context: a page takes the server's events only
+ * while a run is in flight, so a test that plays the server sends a message first.
  */
-export function simulateToolCall(
+export function UseAIProvider({ children, ...props }: UseAIProviderProps) {
+  return (
+    <RealUseAIProvider {...props}>
+      <ContextProbe />
+      {children}
+    </RealUseAIProvider>
+  );
+}
+
+/**
+ * Sends a message from the mounted provider and waits until its run went out. A message is
+ * rejected until the connection is up and a chat is open: it is sent again until one is taken.
+ * Nothing here waits for a render, so it works inside `act()`.
+ */
+export async function startRun(): Promise<void> {
+  const runsBefore = findAllSentMessages('run_agent').length;
+  let sending = false;
+  for (let waited = 0; findAllSentMessages('run_agent').length === runsBefore; waited += 5) {
+    if (waited > 2000) throw new Error('The run of the test message did not go out');
+    if (!sending && mounted) {
+      sending = true;
+      void mounted.chat.sendMessage('test').catch(() => { sending = false; });
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+/**
+ * Simulate a tool call sequence, in a run: one is started first when none was.
+ */
+export async function simulateToolCall(
   toolCallId: string,
   toolName: string,
   input: Record<string, unknown>
-): void {
+): Promise<void> {
+  if (findAllSentMessages('run_agent').length === 0) await startRun();
   simulateEvent({
     type: EventType.TOOL_CALL_START,
     toolCallId,

@@ -20,9 +20,6 @@ function createTestSession(overrides: Partial<ClientSession> = {}): ClientSessio
     clientId: 'client-1',
     ipAddress: '127.0.0.1',
     socket: {} as never,
-    threadId: 'thread-1',
-    tools: [],
-    state: null,
     pendingToolCalls: new Map(),
     pendingToolApprovals: new Map(),
     ...overrides,
@@ -263,7 +260,7 @@ describe('createApprovalWrapper modifiedArgs validation by tool kind', () => {
       return { ok: true };
     };
     const baseExecutor = isServerTool(toolDef)
-      ? createServerToolExecutor({ ...toolDef, _server: { ...toolDef._server, execute: captureArgs } }, session, events)
+      ? createServerToolExecutor({ ...toolDef, _server: { ...toolDef._server, execute: captureArgs } }, { session, runId: 'run-1', state: null }, events)
       : captureArgs;
     const execute = createApprovalWrapper(toolDef, session, events, baseExecutor);
     const promise = execute({}, { toolCallId: 'tc-1' });

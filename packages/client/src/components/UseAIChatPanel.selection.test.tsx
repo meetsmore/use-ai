@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { fireEvent, render } from '@testing-library/react';
 import { UseAIChatPanel, type UseAIChatPanelProps } from './UseAIChatPanel';
-import type { ChatStreamingPart } from '../hooks/useServerEvents';
+import type { ChatStreamingPart } from '../providers/chat/runStream';
 import type { PersistedMessage } from '../providers/chatRepository/types';
 
 const ANSWER = 'The first paragraph.\n\nThe second paragraph.';
@@ -36,7 +36,7 @@ const assistantMessage: PersistedMessage = {
 
 /**
  * Aborting a run that already produced text persists two messages: the partial
- * answer, then this notice. See persistFinalResponse in useServerEvents.
+ * answer, then this notice. See persistFinalResponse in RunStream.
  */
 const abortNotice: PersistedMessage = {
   id: 'msg-abort-notice',
@@ -186,7 +186,7 @@ describe('streaming answer rendered as a provisional message', () => {
     expect(container.contains(selection.anchorNode)).toBe(true);
   });
 
-  // saveAIResponse appends the persisted message before the run UI state
+  // The run appends the persisted message before the run UI state
   // resets, so for one render both the persisted answer and the streaming text
   // exist. Only one bubble may show.
   test('shows one bubble while the persisted answer and the streaming text overlap', () => {

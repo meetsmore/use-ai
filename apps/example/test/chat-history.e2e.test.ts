@@ -38,14 +38,6 @@ test.describe('Chat History Persistence', () => {
 
   test.describe('New Chat (+) button', () => {
     test('should not create new chat when current chat is blank', async ({ page }) => {
-        // Set up console listener early to capture all logs
-        page.on('console', msg => {
-        const text = msg.text();
-        if (text.includes('[Provider]') || text.includes('createNewChat')) {
-            console.log('[Browser Console]:', text);
-        }
-        });
-
         // Open AI chat
         const aiButton = page.getByTestId('ai-button');
         await expect(aiButton).toBeVisible({ timeout: 10000 });
@@ -68,7 +60,7 @@ test.describe('Chat History Persistence', () => {
         });
 
         console.log('[Test] Initial state:', JSON.stringify(initialState, null, 2));
-        expect(initialState.chatCount).toBe(1); // Should have one blank chat from initialization
+        expect(initialState.chatCount).toBe(0); // A chat without a message is not stored
 
         // Verify we have no messages (blank chat)
         await expect(page.getByTestId('chat-message-user')).toHaveCount(0);
@@ -91,7 +83,7 @@ test.describe('Chat History Persistence', () => {
         });
 
         console.log('[Test] Final chat count:', finalState);
-        expect(finalState).toBe(1); // Still only one chat
+        expect(finalState).toBe(0); // Still no stored chat
 
         // Verify no messages exist
         await expect(page.getByTestId('chat-message-user')).toHaveCount(0);
@@ -132,14 +124,14 @@ test.describe('Chat History Persistence', () => {
         await newChatButton.click();
         await page.waitForTimeout(500);
 
-        // Check that a new chat was created
+        // The new chat is on screen. It is stored with its first message, not before.
         const chatCountAfter = await page.evaluate(() => {
         const index = localStorage.getItem('use-ai:chat-index');
         return index ? JSON.parse(index).length : 0;
         });
 
         console.log('[Test] Chat count after new chat:', chatCountAfter);
-        expect(chatCountAfter).toBe(chatCountBefore + 1);
+        expect(chatCountAfter).toBe(chatCountBefore);
 
         // Verify the new chat is empty
         await expect(page.getByTestId('chat-message-user')).toHaveCount(0);
@@ -327,14 +319,14 @@ test.describe('Chat History Persistence', () => {
     expect(chatStillExists).toBe(false);
     console.log('[Test] Old chat deleted from localStorage');
 
-    // Verify chat count is the same (deleted old chat, created new chat)
+    // One chat fewer: the new blank chat is stored with its first message
     const chatCountAfter = await page.evaluate(() => {
       const index = localStorage.getItem('use-ai:chat-index');
       return index ? JSON.parse(index).length : 0;
     });
 
     console.log('[Test] Chat count after delete:', chatCountAfter);
-    expect(chatCountAfter).toBe(chatCountBefore); // Same count because we created a new blank chat
+    expect(chatCountAfter).toBe(chatCountBefore - 1);
   });
 
   test.describe('Chat History list', () => {
@@ -347,14 +339,6 @@ test.describe('Chat History Persistence', () => {
         const chatInput = page.getByTestId('chat-input');
         const sendButton = page.getByTestId('chat-send-button');
 
-        // Get current chat ID
-        const chatId = await page.evaluate(() => {
-        const index = localStorage.getItem('use-ai:chat-index');
-        if (!index) return null;
-        const ids = JSON.parse(index);
-        return ids[ids.length - 1];
-        });
-
         // Send a message with specific content
         const messageContent = 'Add a todo: This is my first message for title';
         await chatInput.fill(messageContent);
@@ -363,6 +347,14 @@ test.describe('Chat History Persistence', () => {
         // Wait for user message to appear
         await expect(page.getByTestId('chat-message-user')).toHaveCount(1);
         await page.waitForTimeout(1000); // Wait for auto-save
+
+        // The chat is stored with its first message, so its id is read after the send
+        const chatId = await page.evaluate(() => {
+        const index = localStorage.getItem('use-ai:chat-index');
+        if (!index) return null;
+        const ids = JSON.parse(index);
+        return ids[ids.length - 1];
+        });
 
         // Check that chat title was set to the first message
         const chatData = await page.evaluate((id) => {
@@ -430,23 +422,21 @@ test.describe('Chat History Persistence', () => {
     const chatInput = page.getByTestId('chat-input');
     const sendButton = page.getByTestId('chat-send-button');
 
-    // Get current chat ID
-    const chatIdBefore = await page.evaluate(() => {
-      const index = localStorage.getItem('use-ai:chat-index');
-      if (!index) return null;
-      const ids = JSON.parse(index);
-      return ids[ids.length - 1]; // Get the most recent chat
-    });
-
-    console.log('[Test] Current chat ID:', chatIdBefore);
-    expect(chatIdBefore).toBeTruthy();
-
     // Send a message
     await chatInput.fill('Add a todo: Auto-save test');
     await sendButton.click();
 
     // Wait for user message to appear
     await expect(page.getByTestId('chat-message-user')).toHaveCount(1);
+
+    // The chat is stored with its first message, so its id is read after the send
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('use-ai:chat-index') ?? '[]').length)).toBe(1);
+    const chatIdBefore = await page.evaluate(() => {
+      const ids = JSON.parse(localStorage.getItem('use-ai:chat-index') ?? '[]');
+      return ids[ids.length - 1]; // Get the most recent chat
+    });
+    console.log('[Test] Current chat ID:', chatIdBefore);
+    expect(chatIdBefore).toBeTruthy();
 
     // Check that message was saved to localStorage
     const savedMessages = await page.evaluate((chatId) => {

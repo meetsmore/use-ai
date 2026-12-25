@@ -11,17 +11,18 @@ const MAX_TEXTAREA_HEIGHT = 160;
 export function DefaultComposer({
   input,
   connected,
+  chatAcceptsMessages,
   loading,
   placeholder,
   canSend,
-  canAbort,
+  canStop,
   attachments,
   fileUploadEnabled,
   fileError,
   pendingApprovals,
   onInputChange,
   onSend,
-  onAbort,
+  onStop,
   onOpenFilePicker,
   onRemoveAttachment,
   onAddFiles,
@@ -32,6 +33,9 @@ export function DefaultComposer({
 }: ChatComposerSlotProps) {
   const theme = useTheme();
   const strings = useStrings();
+  // Not while disconnected, while no chat takes a message (it would be rejected), during a
+  // run, or while an approval waits for the user.
+  const canType = connected && chatAcceptsMessages && !loading && pendingApprovals.length === 0;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Auto-resize the textarea to its content, up to MAX_TEXTAREA_HEIGHT.
@@ -137,7 +141,7 @@ export function DefaultComposer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder}
-          disabled={!connected || loading || pendingApprovals.length > 0}
+          disabled={!canType}
           rows={1}
           style={{
             width: '100%',
@@ -170,13 +174,13 @@ export function DefaultComposer({
               <button
                 data-testid="file-picker-button"
                 onClick={onOpenFilePicker}
-                disabled={!connected || loading || pendingApprovals.length > 0}
+                disabled={!canType}
                 style={{
                   padding: '4px',
                   background: 'transparent',
                   border: `1px solid ${theme.borderColor}`,
                   borderRadius: '50%',
-                  cursor: connected && !loading && pendingApprovals.length === 0 ? 'pointer' : 'not-allowed',
+                  cursor: canType ? 'pointer' : 'not-allowed',
                   color: theme.secondaryTextColor,
                   display: 'flex',
                   alignItems: 'center',
@@ -184,10 +188,10 @@ export function DefaultComposer({
                   width: '28px',
                   height: '28px',
                   transition: 'all 0.15s',
-                  opacity: connected && !loading && pendingApprovals.length === 0 ? 1 : 0.5,
+                  opacity: canType ? 1 : 0.5,
                 }}
                 onMouseEnter={(e: React.MouseEvent<HTMLButtonElement>) => {
-                  if (connected && !loading && pendingApprovals.length === 0) {
+                  if (canType) {
                     e.currentTarget.style.color = theme.primaryColor;
                     e.currentTarget.style.borderColor = theme.primaryColor;
                   }
@@ -207,28 +211,24 @@ export function DefaultComposer({
           </div>
 
           {/* Right side - send / stop button.
-              While loading and a stop handler is wired up, swap in a stop
-              button so the user can interrupt streaming. Disabled when a
-              tool is currently executing — that branch can't be safely
-              cancelled in Phase 1 because the tool's side effects have
-              already run on the client. */}
+              While a run is in flight and a stop handler is wired up, swap in
+              a stop button so the user can end the run. */}
           {(() => {
-            if (loading && onAbort) {
+            if (canStop) {
               return (
                 <button
                   data-testid="chat-stop-button"
                   className="chat-stop-button"
-                  onClick={onAbort}
-                  disabled={!canAbort}
-                  title={canAbort ? 'Stop generating' : 'Cannot stop while a tool is running'}
+                  onClick={onStop}
+                  title="Stop generating"
                   aria-label="Stop generating"
                   style={{
                     padding: '6px',
-                    background: canAbort ? theme.stopButtonBackground : theme.buttonDisabledBackground,
+                    background: theme.stopButtonBackground,
                     color: theme.secondaryTextColor,
                     border: 'none',
                     borderRadius: '50%',
-                    cursor: canAbort ? 'pointer' : 'not-allowed',
+                    cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',

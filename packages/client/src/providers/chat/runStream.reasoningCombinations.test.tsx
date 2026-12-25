@@ -1,22 +1,24 @@
+import { extractTurnMessages } from '../../utils/messageConversion';
 import React from 'react';
 import { describe, it, expect, mock } from 'bun:test';
-import { renderHook, act, render, fireEvent } from '@testing-library/react';
-import { useServerEvents, type ChatStreamingPart } from './useServerEvents';
-import { defaultStrings } from '../theme/strings';
-import { EventType } from '../types';
-import type { AGUIEvent, ReasoningPart } from '../types';
-import type { PendingToolApproval, UseToolSystemReturn } from './useToolSystem';
-import { UseAIClient } from '../client';
-import { getTurnParts } from '../utils/toolCalls';
-import { mergeAssistantMessagesForDisplay } from '../utils/mergeAssistantMessages';
-import { DefaultMessage } from '../components/chatSlots/DefaultMessage';
-import type { PersistedMessage } from '../providers/chatRepository/types';
+import { render, fireEvent } from '@testing-library/react';
+import type { ChatStreamingPart } from './runStream';
+import { EventType } from '../../types';
+import type { ReasoningPart } from '../../types';
+import type { PendingToolApproval } from './runToolCalls';
+import { UseAIClient } from '../../client';
+import { getTurnParts } from '../../utils/toolCalls';
+import { mergeAssistantMessagesForDisplay } from '../../utils/mergeAssistantMessages';
+import { DefaultMessage } from '../../components/chatSlots/DefaultMessage';
+import type { PersistedMessage } from '../chatRepository/types';
+import { deliverToRun } from '../../../test/deliver-to-run';
+import { streamedRun, streamToolCalls, newRunStream } from '../../../test/streamed-run';
 
 /**
  * A reasoning block can arrive with text, with whitespace only, or with no
  * text at all (the provider returned only an encrypted value), in any step of
  * a run and next to text and tool calls. Each run below is streamed through a
- * real client and the hook, then read back as the saved turn, and both forms
+ * real client and the stream, then read back as the saved turn, and both forms
  * are drawn by the default message. Whatever the mix, the two must agree: a
  * thinking toggle exists only when some block has text, and it opens onto that
  * text only.
@@ -88,31 +90,19 @@ function eventsFor(steps: Step[]): Array<Record<string, unknown>> {
 }
 
 function setup(pendingApprovals: PendingToolApproval[] = []) {
-  const toolSystem = {
-    aggregatedToolsRef: { current: {} },
-    endRun: mock(),
-    executeToolCall: mock(async () => undefined),
-    storePendingToolCall: mock(),
-    handleApprovalRequest: mock(),
-    pendingApprovals,
-  } as unknown as UseToolSystemReturn;
-  const saveAIResponse = mock(async (..._args: unknown[]) => {});
-  const hook = renderHook(() =>
-    useServerEvents({ toolSystem, saveAIResponse, strings: defaultStrings }),
-  );
+  const toolCalls = streamToolCalls(pendingApprovals);
+  const saveResponse = mock(async (..._args: unknown[]) => {});
+  const stream = newRunStream(toolCalls);
+  const run = streamedRun(saveResponse);
   const client = new UseAIClient('http://localhost:8081');
-  client.onToolResult((toolCallId, content) => hook.result.current.handleToolResult(toolCallId, content));
-  const handleEvent = (client as unknown as { handleEvent(e: AGUIEvent): void }).handleEvent.bind(client);
+  client.onToolResult((toolCallId, content) => stream.handleToolResult(toolCallId, content));
 
-  /** Sends the events to the client, then to the hook, as UseAIProvider does. */
+  /** Sends the events to the client, then to the stream, as RepositoryScope does. */
   const emit = async (events: Array<Record<string, unknown>>) => {
-    await act(async () => {
-      for (const event of events) {
-        const full = { timestamp: 0, ...event } as unknown as AGUIEvent;
-        handleEvent(full);
-        await hook.result.current.handleServerEvent(client, full);
-      }
-    });
+    for (const event of events) {
+      const full = deliverToRun(client, { timestamp: 0, ...event });
+      await stream.handleServerEvent(client, full, run);
+    }
   };
 
   /**
@@ -121,16 +111,20 @@ function setup(pendingApprovals: PendingToolApproval[] = []) {
    */
   const finish = async (): Promise<PersistedMessage[]> => {
     await emit([{ type: EventType.RUN_FINISHED, threadId: 't', runId: 'run-1' }]);
-    expect(saveAIResponse).toHaveBeenCalledTimes(1);
-    const [content, , , turnMessages, reasoningParts, id] = saveAIResponse.mock.calls[0] as
-      [string, unknown, unknown, PersistedMessage[] | undefined, ReasoningPart[] | undefined, string];
+    // The steps are the run's (RepositoryScope reads them from the client's `runMessages`).
+    const steps = extractTurnMessages(client.runMessages);
+    // A run that says nothing after its tool calls saves no answer.
+    if (saveResponse.mock.calls.length === 0) return steps;
+    expect(saveResponse).toHaveBeenCalledTimes(1);
+    const [content, , , reasoningParts, id] = saveResponse.mock.calls[0] as
+      [string, unknown, unknown, ReasoningPart[] | undefined, string];
     return [
-      ...(turnMessages ?? []),
+      ...steps,
       { id, role: 'assistant', content, createdAt: new Date(0), ...(reasoningParts?.length ? { reasoningParts } : {}) },
     ];
   };
 
-  return { hook, emit, finish };
+  return { stream, emit, finish };
 }
 
 /** What a part shows, without the ids that differ between a run in flight and a saved turn. */
@@ -165,19 +159,18 @@ describe('reasoning with and without text, streamed and saved', () => {
   for (const run of RUNS) {
     describe(run.name, () => {
       it('streams the parts the saved turn gives', async () => {
-        const { hook, emit, finish } = setup();
+        const { stream, emit, finish } = setup();
         await emit(eventsFor(run.steps));
-        const streamed = hook.result.current.streamingParts;
+        const streamed = stream.streamingParts;
 
         expect(shown(streamed)).toEqual(shown(getTurnParts(await finish())));
-        expect(streamed.filter(part => part.kind === 'reasoning').every(part => part.text.trim())).toBe(true);
       });
 
       it('never streams a reasoning part without text, at any point of the run', async () => {
-        const { hook, emit } = setup();
+        const { stream, emit } = setup();
         for (const event of eventsFor(run.steps)) {
           await emit([event]);
-          const blank = hook.result.current.streamingParts.filter(part => part.kind === 'reasoning' && !part.text.trim());
+          const blank = stream.streamingParts.filter(part => part.kind === 'reasoning' && !part.text.trim());
           expect(blank).toEqual([]);
         }
       });
@@ -194,9 +187,9 @@ describe('reasoning with and without text, streamed and saved', () => {
       });
 
       it('shows the thinking toggle only for text, the same while streaming and once saved', async () => {
-        const { hook, emit, finish } = setup();
+        const { stream, emit, finish } = setup();
         await emit(eventsFor(run.steps));
-        const streamingParts = hook.result.current.streamingParts;
+        const streamingParts = stream.streamingParts;
         const turn = await finish();
         const merged = mergeAssistantMessagesForDisplay(turn).find(message => message.role === 'assistant')!;
         const expected = expectedThinking(run.steps);
@@ -213,23 +206,23 @@ describe('reasoning with and without text, streamed and saved', () => {
   }
 
   it('shows a block once its first text arrives, with the whitespace that came before it', async () => {
-    const { hook, emit } = setup();
+    const { stream, emit } = setup();
     await emit([
       { type: EventType.RUN_STARTED, threadId: 't', runId: 'run-1' },
       { type: EventType.REASONING_MESSAGE_START, messageId: 'rm-0', role: 'reasoning' },
     ]);
-    expect(hook.result.current.streamingParts).toEqual([]);
+    expect(stream.streamingParts).toEqual([]);
 
     await emit([{ type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'rm-0', delta: '\n' }]);
-    expect(hook.result.current.streamingParts).toEqual([]);
+    expect(stream.streamingParts).toEqual([]);
 
     await emit([{ type: EventType.REASONING_MESSAGE_CONTENT, messageId: 'rm-0', delta: 'Need the time.' }]);
-    expect(hook.result.current.streamingParts).toEqual([{ kind: 'reasoning', text: '\nNeed the time.' }]);
+    expect(stream.streamingParts).toEqual([{ kind: 'reasoning', text: '\nNeed the time.' }]);
   });
 
   it('marks a call awaiting approval when an empty reasoning block came before it', async () => {
     const approval: PendingToolApproval = { toolCallId: 'tc1', toolCallName: 'getServerTime', toolCallArgs: {} };
-    const { hook, emit } = setup([approval]);
+    const { stream, emit } = setup([approval]);
     await emit([
       { type: EventType.RUN_STARTED, threadId: 't', runId: 'run-1' },
       { type: EventType.REASONING_MESSAGE_START, messageId: 'rm-0', role: 'reasoning' },
@@ -239,7 +232,7 @@ describe('reasoning with and without text, streamed and saved', () => {
       { type: EventType.TOOL_CALL_END, toolCallId: 'tc1' },
     ]);
 
-    expect(hook.result.current.streamingParts).toEqual([
+    expect(stream.streamingParts).toEqual([
       { kind: 'tool_call', toolCallId: 'tc1', name: 'getServerTime', args: '{}', status: 'awaiting-approval' },
     ]);
   });

@@ -1,6 +1,6 @@
 import { useContext, useMemo } from 'react';
 import { __UseAIChatContext } from '../components/UseAIChat';
-import type { ChatStreamingPart, ChatToolCallPart, ChatToolCallStatus } from './useServerEvents';
+import type { ChatStreamingPart, ChatToolCallPart, ChatToolCallStatus } from '../providers/chat/runStream';
 import { getTurnParts, parseJson } from '../utils/toolCalls';
 
 /** The latest call of a tool, as returned by {@link useLatestToolCall}. */
